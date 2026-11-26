@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 768" role="img" aria-labelledby="camera-title">
+  <title id="camera-title">Cámara fija</title>
+  <circle cx="384" cy="384" r="318" fill="#fbbf24" stroke="#1f1d1d" stroke-width="26"/>
+  <path d="M151 429h24v27h24v19h92v22h-92v43h-48z" fill="#1f1d1d"/>
+  <path d="m292 486 52-80" fill="none" stroke="#1f1d1d" stroke-linecap="round" stroke-width="14"/>
+  <circle cx="292" cy="486" r="20" fill="#1f1d1d"/>
+  <circle cx="344" cy="405" r="20" fill="#1f1d1d"/>
+  <path d="m272 198 377 220-90-9-307-176z" fill="#1f1d1d"/>
+  <path d="m250 241 307 176-83 58-118-69c-13-8-22-12-29-17l-87-49c-23-13-29-37-15-62z" fill="#1f1d1d"/>
+  <path d="m560 413 28 24-58 48-30-17z" fill="#1f1d1d"/>
+</svg>
