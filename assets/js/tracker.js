@@ -346,11 +346,15 @@
         setTimeout(() => { if (btn.parentNode) btn.remove(); }, 3800);
       }
 
-      function createPoliceIcon(fresh, hasComment) {
+      function createPoliceIcon(fresh, hasComment, vehicleType) {
+        const vehicleBadge = Object.prototype.hasOwnProperty.call(VEHICLE_TYPE_EMOJI, vehicleType)
+          ? '<span class="police-vehicle-badge" title="Vehículo: ' + VEHICLE_TYPE_LABELS[vehicleType] + '" aria-label="Vehículo: ' + VEHICLE_TYPE_LABELS[vehicleType] + '">' + VEHICLE_TYPE_EMOJI[vehicleType] + '</span>'
+          : '';
         return L.divIcon({
           className: 'police-marker-icon',
           html: '<div class="police-pin' + (fresh ? ' police-pin--fresh' : '') + '"><img src="assets/icons/police-head.svg" alt="" class="police-head-icon">' +
             (hasComment ? '<span class="police-comment-badge" title="Este marcador tiene un comentario" aria-label="Este marcador tiene un comentario">💬</span>' : '') +
+            vehicleBadge +
             '</div>',
           iconSize: [42,42], iconAnchor: [21,52], popupAnchor: [0,-50],
         });
@@ -421,37 +425,44 @@
         if (markerLayers.has(marker.id)) return;
         const fresh = Date.now() - marker.createdAt < FRESH_MARKER_MS;
         const hasComment = Boolean(marker.comment && typeof marker.comment.text === 'string' && marker.comment.text.trim());
-        const layer = L.marker([marker.lat, marker.lng], { icon: createPoliceIcon(fresh, hasComment) });
+        const layer = L.marker([marker.lat, marker.lng], { icon: createPoliceIcon(fresh, hasComment, marker.vehicleType) });
         setMarkerLayerVisible(layer, !state.markerIconsHidden);
         layer.bindPopup(buildPopupContent(marker), { maxWidth: 280 });
         layer.on('popupopen', () => {
           const popupEl = layer.getPopup().getElement();
-          if (!popupEl) return;
-          popupEl.querySelectorAll('[data-remove-marker]').forEach((btn) => {
-            btn.addEventListener('click', (e) => { e.stopPropagation(); const id = btn.getAttribute('data-remove-marker'); if (id) removeMarker(id); });
-          });
-          popupEl.querySelectorAll('[data-comment-form]').forEach((form) => {
-            form.addEventListener('submit', (e) => {
-              e.preventDefault();
+          if (!popupEl || popupEl.dataset.wired === '1') return;
+          popupEl.dataset.wired = '1';
+          popupEl.addEventListener('click', (e) => {
+            const removeBtn = e.target.closest('[data-remove-marker]');
+            if (removeBtn) {
               e.stopPropagation();
-              addMarkerComment(marker.id, form);
-            });
-            const input = form.querySelector('textarea[name="comment"]');
-            if (input) {
-              input.addEventListener('keydown', (e) => {
-                if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.repeat) return;
-                e.preventDefault();
-                e.stopPropagation();
-                addMarkerComment(marker.id, form);
-              });
+              const id = removeBtn.getAttribute('data-remove-marker');
+              if (id) removeMarker(id);
+              return;
+            }
+            const vehicleBtn = e.target.closest('[data-vehicle-type]');
+            if (vehicleBtn) {
+              e.stopPropagation();
+              const section = vehicleBtn.closest('[data-vehicle-selection]');
+              if (section) saveMarkerVehicleType(marker.id, vehicleBtn.getAttribute('data-vehicle-type'), section);
             }
           });
-          popupEl.querySelectorAll('[data-vehicle-type]').forEach((button) => {
-            button.addEventListener('click', (e) => {
-              e.stopPropagation();
-              const section = button.closest('[data-vehicle-selection]');
-              if (section) saveMarkerVehicleType(marker.id, button.getAttribute('data-vehicle-type'), section);
-            });
+          popupEl.addEventListener('submit', (e) => {
+            const form = e.target.closest('[data-comment-form]');
+            if (!form) return;
+            e.preventDefault();
+            e.stopPropagation();
+            addMarkerComment(marker.id, form);
+          });
+          popupEl.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.repeat) return;
+            if (!e.target.closest) return;
+            const form = e.target.closest('[data-comment-form]');
+            const input = form && form.querySelector('textarea[name="comment"]');
+            if (!input || e.target !== input) return;
+            e.preventDefault();
+            e.stopPropagation();
+            addMarkerComment(marker.id, form);
           });
         });
         markerLayers.set(marker.id, layer);
@@ -520,7 +531,7 @@
         if (popupOpen) layer.closePopup();
         const fresh = Date.now() - marker.createdAt < FRESH_MARKER_MS;
         const hasComment = Boolean(marker.comment && typeof marker.comment.text === 'string' && marker.comment.text.trim());
-        layer.setIcon(createPoliceIcon(fresh, hasComment));
+        layer.setIcon(createPoliceIcon(fresh, hasComment, marker.vehicleType));
         setMarkerLayerVisible(layer, !state.markerIconsHidden);
         layer.setPopupContent(buildPopupContent(marker));
         if (popupOpen && !state.markerIconsHidden) layer.openPopup();
@@ -809,10 +820,9 @@
             saveMarkers(state.markers);
             refreshMarkerOnMap(marker);
           }
-          const updatedLayer = markerLayers.get(id);
-          if (updatedLayer) updatedLayer.openPopup();
-          showToast('success', '✅ Tipo de vehículo guardado');
-        } catch (error) {
+            const updatedLayer = markerLayers.get(id);
+            if (updatedLayer) updatedLayer.openPopup();
+          } catch (error) {
           if (error.status === 403) {
             showToast('warning', 'Solo quien creó el marcador puede elegir el vehículo');
           } else if (error.status === 404) {
