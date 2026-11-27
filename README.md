@@ -1,3 +1,8 @@
+# Next up
+>User managment
+>Admin consol
+>maybe ready for https
+
 # Servidor de pruebas interno
 
 El servidor permite acceder a la aplicación desde la red local y sincroniza los avisos entre los participantes. Los marcadores vencen después de dos horas. Los datos se guardan en `data/markers.json` dentro de esta carpeta del proyecto. Si existe el archivo anterior en `%LOCALAPPDATA%\PoliceRadarTest\markers.json`, se copia al proyecto al iniciar por primera vez; el archivo anterior se conserva.
