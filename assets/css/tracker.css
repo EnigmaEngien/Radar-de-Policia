@@ -236,7 +236,7 @@
     html.dark .popup-vehicle-option:hover { background: #0c4a6e; border-color: #0ea5e9; }
     html.dark .popup-vehicle-option.is-selected { border-color: #38bdf8; background: rgba(14,165,233,0.2); box-shadow: inset 0 0 0 1px #38bdf8; }
     html.dark .popup-vehicle-option:focus-visible { outline-color: #38bdf8; }
-    }
+    
     .popup-vehicle-type {
       padding: 0.45rem 0.625rem; border: 1px solid #bae6fd; border-radius: 0.625rem;
       background: #f0f9ff; color: #0c4a6e; font-size: 0.8125rem;
