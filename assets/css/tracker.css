@@ -307,5 +307,49 @@
       border: 3px dashed #2563eb; background: rgba(37,99,235,0.15);
       animation: pulse-search 1.5s ease-in-out infinite;
     }
+
+    /* Ventana flotante de configuración */
+    .settings-section { margin-bottom: 1.25rem; }
+    .settings-section h3 { margin-bottom: 0.5rem; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #6b7280; }
+    html.dark .settings-section h3 { color: #9ca3af; }
+    .settings-input {
+      width: 100%; box-sizing: border-box; height: 2.5rem; padding: 0 0.75rem; margin-bottom: 0.5rem;
+      border: 1px solid #cbd5e1; border-radius: 0.75rem; background: #f3f4f6; color: #111827; font: inherit; font-size: 0.875rem;
+    }
+    .settings-input:focus { outline: none; border-color: #3b82f6; background: #fff; }
+    html.dark .settings-input { border-color: #4b5563; background: #1f2937; color: #f3f4f6; }
+    html.dark .settings-input:focus { border-color: #38bdf8; background: #111827; }
+    .settings-btn {
+      width: 100%; border: 0; border-radius: 0.75rem; padding: 0.65rem 1rem; cursor: pointer;
+      background: #2563eb; color: #fff; font-weight: 600; font-size: 0.875rem;
+    }
+    .settings-btn:hover { background: #1d4ed8; }
+    .settings-btn:disabled { opacity: 0.6; cursor: wait; }
+    html.dark .settings-btn { background: #0ea5e9; color: #111827; }
+    html.dark .settings-btn:hover { background: #38bdf8; }
+    .settings-btn-secondary { background: #e5e7eb; color: #1f2937; }
+    .settings-btn-secondary:hover { background: #d1d5db; }
+    html.dark .settings-btn-secondary { background: #374151; color: #f3f4f6; }
+    html.dark .settings-btn-secondary:hover { background: #4b5563; }
+    .settings-btn-danger { background: #dc2626; color: #fff; width: auto; padding: 0.35rem 0.6rem; font-size: 0.75rem; border-radius: 0.5rem; }
+    .settings-btn-danger:hover { background: #b91c1c; }
+    .settings-hint { font-size: 0.75rem; color: #6b7280; margin-top: 0.5rem; }
+    html.dark .settings-hint { color: #9ca3af; }
+    .settings-account-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0.75rem; border: 1px solid #e5e7eb; border-radius: 0.75rem; background: #f9fafb; }
+    html.dark .settings-account-row { border-color: #374151; background: #1f2937; }
+    .settings-role-badge { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; padding: 0.15rem 0.5rem; border-radius: 9999px; background: #fef3c7; color: #92400e; }
+    html.dark .settings-role-badge { background: rgba(251,191,36,0.15); color: #fbbf24; }
+    .settings-role-badge--admin { background: #dbeafe; color: #1d4ed8; }
+    html.dark .settings-role-badge--admin { background: rgba(59,130,246,0.2); color: #93c5fd; }
+    .settings-user-list { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .settings-user-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.75rem; border: 1px solid #e5e7eb; border-radius: 0.75rem; background: #f9fafb; font-size: 0.8125rem; }
+    html.dark .settings-user-row { border-color: #374151; background: #1f2937; }
+    .settings-user-meta { min-width: 0; }
+    .settings-user-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .settings-user-actions { display: flex; gap: 0.35rem; flex-shrink: 0; }
+    .settings-user-actions button { border: 0; cursor: pointer; border-radius: 0.5rem; padding: 0.3rem 0.5rem; font-size: 0.72rem; font-weight: 600; background: #e5e7eb; color: #1f2937; }
+    .settings-user-actions button:hover { background: #d1d5db; }
+    html.dark .settings-user-actions button { background: #374151; color: #f3f4f6; }
+    html.dark .settings-user-actions button:hover { background: #4b5563; }
     html.dark .search-pin { border-color: #38bdf8; background: rgba(56,189,248,0.15); }
     @keyframes pulse-search { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.25); opacity: 0.6; } }

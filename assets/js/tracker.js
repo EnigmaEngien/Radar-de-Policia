@@ -27,6 +27,7 @@
         hideCameraIcons: 'pr.hideCameraIcons.v1',
         cameras: 'pr.cameras.v1',
         defaultLocation: 'pr.defaultLocation.v1',
+        account: 'pr.account.v1',
       };
 
       const TILES = {
@@ -156,7 +157,7 @@
       async function requestServer(url, options = {}) {
         let response;
         try {
-          response = await fetch(url, { cache: 'no-store', ...options });
+          response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options });
         } catch (cause) {
           const error = new Error('No se puede acceder al servidor de pruebas');
           error.cause = cause;
@@ -172,6 +173,7 @@
           throw error;
         }
         if (!response.ok) {
+          if (response.status === 401 && state.serverBacked && state.account) setAccount(null);
           const error = new Error(data.error || 'Falló la solicitud al servidor de pruebas');
           error.status = response.status;
           error.code = data.error;
@@ -179,6 +181,219 @@
           throw error;
         }
         return data;
+      }
+
+      function setAccount(account) {
+        state.account = account;
+        writeJSON(K.account, account);
+        if (account) state.userId = account.id;
+        if (els.settingsModal && !els.settingsModal.classList.contains('hidden')) renderSettingsBody();
+      }
+
+      function requireAccount() {
+        if (state.serverBacked && !state.account) {
+          showToast('warning', '🔒 Inicia sesión en «Cuenta y administración» para continuar');
+          openSettingsModal();
+          return false;
+        }
+        return true;
+      }
+
+      function openSettingsModal() {
+        if (!els.settingsModal) return;
+        renderSettingsBody();
+        els.settingsModal.classList.remove('hidden');
+        els.settingsModal.classList.add('grid');
+      }
+
+      function closeSettingsModal() {
+        if (!els.settingsModal) return;
+        els.settingsModal.classList.add('hidden');
+        els.settingsModal.classList.remove('grid');
+      }
+
+      function renderSettingsBody() {
+        const body = els.settingsBody;
+        if (!body) return;
+        if (!state.serverBacked) {
+          body.innerHTML = '<p class="settings-hint">Las cuentas solo están disponibles al usar el servidor de pruebas. Al abrir el archivo directamente, los marcadores se guardan solo en este navegador.</p>';
+          return;
+        }
+        if (!state.account) {
+          body.innerHTML =
+            '<section class="settings-section">' +
+            '<h3>Iniciar sesión</h3>' +
+            '<form id="settings-login-form">' +
+            '<input id="settings-login-username" class="settings-input" type="text" autocomplete="username" placeholder="Usuario" required />' +
+            '<input id="settings-login-password" class="settings-input" type="password" autocomplete="current-password" placeholder="Contraseña" required />' +
+            '<button type="submit" class="settings-btn">Entrar</button>' +
+            '<p class="settings-hint">Las cuentas las crea el administrador del servidor.</p>' +
+            '</form></section>';
+          const form = body.querySelector('#settings-login-form');
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = form.querySelector('#settings-login-username').value.trim();
+            const password = form.querySelector('#settings-login-password').value;
+            const button = form.querySelector('button[type="submit"]');
+            button.disabled = true;
+            try {
+              const data = await requestServer('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password }),
+              });
+              setAccount(data.user);
+              showToast('success', '✅ Sesión iniciada como ' + data.user.username);
+            } catch (error) {
+              if (error.status === 429) showToast('warning', '⏳ Demasiados intentos. Espera un minuto.');
+              else if (error.status === 401) showToast('error', '❌ Usuario o contraseña incorrectos');
+              else showToast('error', '❌ No se pudo iniciar sesión');
+            } finally {
+              button.disabled = false;
+            }
+          });
+          return;
+        }
+        let html =
+          '<section class="settings-section">' +
+          '<h3>Cuenta</h3>' +
+          '<div class="settings-account-row">' +
+          '<div class="settings-user-meta"><div class="settings-user-name">👤 ' + escapeHtml(state.account.username) + '</div>' +
+          '<span class="settings-role-badge' + (state.account.role === 'admin' ? ' settings-role-badge--admin' : '') + '">' + (state.account.role === 'admin' ? 'Administrador' : 'Usuario') + '</span></div>' +
+          '<button id="settings-logout-btn" type="button" class="settings-btn settings-btn-secondary" style="width:auto">Salir</button>' +
+          '</div></section>';
+        if (state.account.role === 'admin') {
+          html +=
+            '<section class="settings-section">' +
+            '<h3>Usuarios</h3>' +
+            '<div id="settings-user-list" class="settings-user-list"></div>' +
+            '<form id="settings-create-user-form">' +
+            '<input id="settings-new-username" class="settings-input" type="text" placeholder="Nuevo usuario" required minlength="3" maxlength="32" />' +
+            '<input id="settings-new-password" class="settings-input" type="password" placeholder="Contraseña (mín. 8 caracteres)" required minlength="8" />' +
+            '<select id="settings-new-role" class="settings-input"><option value="user">Usuario</option><option value="admin">Administrador</option></select>' +
+            '<button type="submit" class="settings-btn">Crear usuario</button>' +
+            '</form></section>';
+        }
+        body.innerHTML = html;
+        body.querySelector('#settings-logout-btn').addEventListener('click', async () => {
+          try { await requestServer('/api/auth/logout', { method: 'POST' }); } catch (_) {}
+          setAccount(null);
+          showToast('info', '👋 Sesión cerrada');
+        });
+        if (state.account.role === 'admin') {
+          loadSettingsUsers();
+          body.querySelector('#settings-create-user-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const username = body.querySelector('#settings-new-username').value.trim();
+            const password = body.querySelector('#settings-new-password').value;
+            const role = body.querySelector('#settings-new-role').value;
+            try {
+              await requestServer('/api/users', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password, role }),
+              });
+              showToast('success', '✅ Usuario creado');
+              e.target.reset();
+              loadSettingsUsers();
+            } catch (error) {
+              if (error.status === 409) showToast('warning', '⚠️ Ese usuario ya existe');
+              else showToast('error', '❌ No se pudo crear el usuario');
+            }
+          });
+        }
+      }
+
+      async function loadSettingsUsers() {
+        const listEl = els.settingsBody && els.settingsBody.querySelector('#settings-user-list');
+        if (!listEl || !state.account || state.account.role !== 'admin') return;
+        try {
+          const data = await requestServer('/api/users');
+          renderSettingsUsers(data.users || []);
+        } catch (error) {
+          listEl.innerHTML = '<p class="settings-hint">No se pudieron cargar los usuarios.</p>';
+        }
+      }
+
+      function renderSettingsUsers(users) {
+        const listEl = els.settingsBody && els.settingsBody.querySelector('#settings-user-list');
+        if (!listEl) return;
+        if (!users.length) {
+          listEl.innerHTML = '<p class="settings-hint">No hay usuarios.</p>';
+          return;
+        }
+        listEl.innerHTML = '';
+        for (const user of users) {
+          const row = document.createElement('div');
+          row.className = 'settings-user-row';
+          const meta = document.createElement('div');
+          meta.className = 'settings-user-meta';
+          const name = document.createElement('div');
+          name.className = 'settings-user-name';
+          name.textContent = user.username;
+          const badge = document.createElement('span');
+          badge.className = 'settings-role-badge' + (user.role === 'admin' ? ' settings-role-badge--admin' : '');
+          badge.textContent = user.role === 'admin' ? 'Administrador' : 'Usuario';
+          meta.appendChild(name); meta.appendChild(badge);
+          const actions = document.createElement('div');
+          actions.className = 'settings-user-actions';
+          const isSelf = state.account && user.id === state.account.id;
+          const resetBtn = document.createElement('button');
+          resetBtn.type = 'button';
+          resetBtn.textContent = '🔑 Contraseña';
+          resetBtn.addEventListener('click', async () => {
+            const password = window.prompt('Nueva contraseña para ' + user.username + ' (mín. 8 caracteres):');
+            if (!password) return;
+            try {
+              await requestServer('/api/users/' + encodeURIComponent(user.id) + '/password', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password }),
+              });
+              showToast('success', '✅ Contraseña actualizada');
+            } catch (error) {
+              showToast('error', error.status === 400 ? '❌ La contraseña debe tener entre 8 y 128 caracteres' : '❌ No se pudo actualizar la contraseña');
+            }
+          });
+          const roleBtn = document.createElement('button');
+          roleBtn.type = 'button';
+          roleBtn.textContent = user.role === 'admin' ? 'Quitar admin' : 'Hacer admin';
+          roleBtn.disabled = isSelf;
+          roleBtn.addEventListener('click', async () => {
+            const role = user.role === 'admin' ? 'user' : 'admin';
+            try {
+              await requestServer('/api/users/' + encodeURIComponent(user.id) + '/role', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ role }),
+              });
+              showToast('success', '✅ Rol actualizado');
+              loadSettingsUsers();
+            } catch (error) {
+              showToast('error', error.status === 409 ? '❌ No se puede quitar el último administrador' : '❌ No se pudo cambiar el rol');
+            }
+          });
+          const deleteBtn = document.createElement('button');
+          deleteBtn.type = 'button';
+          deleteBtn.textContent = '🗑️';
+          deleteBtn.className = 'settings-btn-danger';
+          deleteBtn.disabled = isSelf;
+          deleteBtn.title = 'Eliminar usuario y sus marcadores';
+          deleteBtn.addEventListener('click', async () => {
+            if (!window.confirm('¿Eliminar al usuario ' + user.username + '? También se quitarán sus marcadores y cámaras.')) return;
+            try {
+              await requestServer('/api/users/' + encodeURIComponent(user.id), { method: 'DELETE' });
+              showToast('success', '🗑️ Usuario eliminado');
+              loadSettingsUsers();
+              refreshSharedMarkers();
+            } catch (error) {
+              showToast('error', error.status === 409 ? '❌ No se puede eliminar al administrador principal' : '❌ No se pudo eliminar el usuario');
+            }
+          });
+          actions.appendChild(resetBtn); actions.appendChild(roleBtn); actions.appendChild(deleteBtn);
+          row.appendChild(meta); row.appendChild(actions);
+          listEl.appendChild(row);
+        }
       }
 
       function applySharedMarkers(markers, heatmap) {
@@ -265,7 +480,7 @@
       }
 
       const state = {
-        markers: [], cameraMarkers: [], userId: '', theme: 'light', placementMode: null, keepPlacementMode: false,
+        markers: [], cameraMarkers: [], userId: '', account: null, theme: 'light', placementMode: null, keepPlacementMode: false,
         lastPlacedAt: 0, userPosition: null, locating: false, emptyStateDismissed: false,
         heatmapEnabled: false, heatmapHistory: [], markerIconsHidden: false, cameraIconsHidden: false,
         defaultLocation: null, defaultLocationDraft: null, defaultLocationPicking: false,
@@ -302,6 +517,8 @@
         defaultLocationEditor: $('#default-location-editor'), defaultLocationCoordinates: $('#default-location-coordinates'),
         defaultLocationSave: $('#default-location-save'), defaultLocationCancel: $('#default-location-cancel'),
         searchInput: $('#search-input'), searchResults: $('#search-results'), searchClear: $('#search-clear'),
+        settingsBtn: $('#settings-btn'), settingsModal: $('#settings-modal'), settingsClose: $('#settings-close'),
+        settingsBody: $('#settings-body'),
       };
 
       function getInitialTheme() {
@@ -538,6 +755,7 @@
       }
 
       async function placeMarker(input) {
+        if (!requireAccount()) return { ok: false, reason: 'unauthorized' };
         if (state.serverBacked && !state.serverOnline) {
           showToast('error', '❌ Sin conexión con el servidor de pruebas. No se guardó el aviso.');
           return { ok: false, reason: 'server-offline' };
@@ -613,6 +831,7 @@
       }
 
       async function placeCamera(latlng) {
+        if (!requireAccount()) return;
         if (state.serverBacked && !state.serverOnline) {
           showToast('error', '❌ Sin conexión con el servidor de pruebas. No se guardó la cámara.');
           return;
@@ -663,6 +882,7 @@
       }
 
       async function removeMarker(id) {
+        if (!requireAccount()) return;
         if (!window.confirm('¿Estás seguro de que quieres eliminar este marcador?')) return;
         if (state.serverBacked) {
           try {
@@ -695,6 +915,7 @@
       }
 
       async function removeCamera(id) {
+        if (!requireAccount()) return;
         if (!window.confirm('¿Estás seguro de que quieres eliminar esta cámara fija?')) return;
         if (state.serverBacked) {
           try {
@@ -726,6 +947,7 @@
       }
 
       async function addMarkerComment(id, form) {
+        if (!requireAccount()) return;
         const input = form.querySelector('textarea[name="comment"]');
         const button = form.querySelector('button[type="submit"]');
         const text = input ? input.value.trim() : '';
@@ -784,6 +1006,7 @@
       }
 
       async function saveMarkerVehicleType(id, vehicleType, section) {
+        if (!requireAccount()) return;
         const marker = state.markers.find((item) => item.id === id);
         if (!Object.prototype.hasOwnProperty.call(VEHICLE_TYPE_LABELS, vehicleType)) {
           showToast('warning', 'Elige un automóvil o una motocicleta');
@@ -1419,6 +1642,10 @@
           els.onboarding.classList.add('hidden'); els.onboarding.classList.remove('grid');
         });
 
+        els.settingsBtn.addEventListener('click', () => { setSidebarOpen(false); openSettingsModal(); });
+        els.settingsClose.addEventListener('click', closeSettingsModal);
+        els.settingsModal.addEventListener('click', (e) => { if (e.target === els.settingsModal) closeSettingsModal(); });
+
         /* Búsqueda */
         els.searchInput.addEventListener('input', onSearchInput);
         els.searchInput.addEventListener('keydown', onSearchKeydown);
@@ -1448,6 +1675,7 @@
             if (state.defaultLocationPicking) cancelDefaultLocationPicking();
             else if (state.placementMode) setPlacementMode(false);
             if (els.menuBtn.getAttribute('aria-expanded') === 'true') setSidebarOpen(false);
+            if (els.settingsModal && !els.settingsModal.classList.contains('hidden')) closeSettingsModal();
           }
         });
       }
@@ -1460,6 +1688,12 @@
         state.cameraIconsHidden = loadCameraIconsHidden();
         state.defaultLocation = loadDefaultLocation();
         if (state.serverBacked) {
+          try {
+            const me = await requestServer('/api/auth/me');
+            setAccount(me.user);
+          } catch (_) {
+            setAccount(null);
+          }
           try {
             const response = await requestServer('/api/markers');
             if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
