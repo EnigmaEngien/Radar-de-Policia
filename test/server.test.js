@@ -287,23 +287,22 @@ test('allows only the marker creator to select a vehicle type during the first t
     assert.notEqual(ownerId, 'test-user');
 
     const vehicleUrl = `${baseUrl}/api/markers/${marker.id}/vehicle`;
-    const selectVehicle = (cookie, userId, vehicleType) => fetch(vehicleUrl, {
+    const selectVehicle = (cookie, vehicleType) => fetch(vehicleUrl, {
       method: 'PUT',
       headers: helpers.jsonHeaders(cookie),
-      body: JSON.stringify({ userId, vehicleType }),
+      body: JSON.stringify({ vehicleType }),
     });
 
-    assert.equal((await selectVehicle(bobCookie, ownerId, 'car')).status, 403);
-    assert.equal((await selectVehicle(aliceCookie, 'another-user', 'car')).status, 403);
-    assert.equal((await selectVehicle(aliceCookie, ownerId, 'bicycle')).status, 400);
+    assert.equal((await selectVehicle(bobCookie, 'car')).status, 403);
+    assert.equal((await selectVehicle(aliceCookie, 'bicycle')).status, 400);
 
-    const selected = await selectVehicle(aliceCookie, ownerId, 'motorcycle');
+    const selected = await selectVehicle(aliceCookie, 'motorcycle');
     assert.equal(selected.status, 200);
     assert.equal((await selected.json()).markers[0].vehicleType, 'motorcycle');
     assert.equal(JSON.parse(fs.readFileSync(dataFile, 'utf8')).markers[0].vehicleType, 'motorcycle');
 
     setNow(marker.createdAt + 2 * 60 * 1000);
-    assert.equal((await selectVehicle(aliceCookie, ownerId, 'car')).status, 409);
+    assert.equal((await selectVehicle(aliceCookie, 'car')).status, 409);
     const persisted = await (await fetch(`${baseUrl}/api/markers`)).json();
     assert.equal(persisted.markers[0].vehicleType, 'motorcycle');
   });

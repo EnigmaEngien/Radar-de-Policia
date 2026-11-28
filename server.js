@@ -80,13 +80,10 @@ function validateComment(value) {
 }
 
 function validateVehicleSelection(value) {
-  if (!value ||
-      typeof value.userId !== 'string' ||
-      !/^[A-Za-z0-9._-]{1,100}$/.test(value.userId) ||
-      !VEHICLE_TYPES.has(value.vehicleType)) {
+  if (!value || !VEHICLE_TYPES.has(value.vehicleType)) {
     throw new HttpError(400, 'invalid_vehicle_selection');
   }
-  return { userId: value.userId, vehicleType: value.vehicleType };
+  return value.vehicleType;
 }
 
 function isValidHeatmapPoint(point) {
@@ -754,21 +751,19 @@ function createServer(options = {}) {
       if (request.method === 'PUT' && vehicleRoute) {
         const sessionUser = requireSession(request);
         const id = vehicleRoute[1];
-        const selection = validateVehicleSelection(await readJsonBody(request));
+        const vehicleType = validateVehicleSelection(await readJsonBody(request));
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
           const marker = markers.find((existing) => existing.id === id);
           if (!marker) throw new HttpError(404, 'marker_not_found');
-          const isOwner = marker.userId === sessionUser.id;
-          if (!isOwner && sessionUser.role !== 'admin') throw new HttpError(403, 'not_marker_owner');
-          if (selection.userId !== sessionUser.id && sessionUser.role !== 'admin') {
+          if (marker.userId !== sessionUser.id && sessionUser.role !== 'admin') {
             throw new HttpError(403, 'not_marker_owner');
           }
           if (now() >= marker.createdAt + VEHICLE_SELECTION_WINDOW_MS) {
             throw new HttpError(409, 'vehicle_selection_expired');
           }
           const nextMarkers = markers.map((existing) => existing.id === id
-            ? { ...existing, vehicleType: selection.vehicleType }
+            ? { ...existing, vehicleType }
             : existing);
           await persistState(nextMarkers, heatmap);
           markers = nextMarkers;

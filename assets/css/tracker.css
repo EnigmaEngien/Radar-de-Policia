@@ -333,10 +333,6 @@
     .settings-btn:disabled { opacity: 0.6; cursor: wait; }
     html.dark .settings-btn { background: #0ea5e9; color: #111827; }
     html.dark .settings-btn:hover { background: #38bdf8; }
-    .settings-btn-secondary { background: #e5e7eb; color: #1f2937; }
-    .settings-btn-secondary:hover { background: #d1d5db; }
-    html.dark .settings-btn-secondary { background: #374151; color: #f3f4f6; }
-    html.dark .settings-btn-secondary:hover { background: #4b5563; }
     .settings-btn-danger { background: #dc2626; color: #fff; width: auto; padding: 0.35rem 0.6rem; font-size: 0.75rem; border-radius: 0.5rem; }
     .settings-btn-danger:hover { background: #b91c1c; }
     .settings-hint { font-size: 0.75rem; color: #6b7280; margin-top: 0.5rem; }

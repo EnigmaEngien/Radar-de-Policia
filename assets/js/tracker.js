@@ -27,7 +27,6 @@
         hideCameraIcons: 'pr.hideCameraIcons.v1',
         cameras: 'pr.cameras.v1',
         defaultLocation: 'pr.defaultLocation.v1',
-        account: 'pr.account.v1',
       };
 
       const TILES = {
@@ -185,7 +184,6 @@
 
       function setAccount(account) {
         state.account = account;
-        writeJSON(K.account, account);
         if (account) state.userId = account.id;
         updateAccountButton();
         if (els.settingsModal && !els.settingsModal.classList.contains('hidden')) renderSettingsBody();
@@ -667,7 +665,7 @@
         markerCount: $('#marker-count'), recenterBtn: $('#recenter-btn'), menuBtn: $('#menu-btn'),
         themeBtn: $('#theme-btn'), themeIcon: $('#theme-icon'), placementBanner: $('#placement-banner'),
         placementMessage: $('#placement-message'),
-        placeBtn: $('#place-btn'), placeIcon: $('#place-icon'), placeBtnLabel: $('#place-btn-label'),
+        placeBtn: $('#place-btn'), placeBtnLabel: $('#place-btn-label'),
         cameraBtn: $('#camera-btn'), cameraIcon: $('#camera-icon'),
         gpsBtn: $('#gps-btn'), gpsIcon: $('#gps-icon'), gpsBtnLabel: $('#gps-btn-label'),
         toasts: $('#toasts'), emptyState: $('#empty-state'), emptyStateClose: $('#empty-state-close'), onboarding: $('#onboarding'),
@@ -1195,7 +1193,7 @@
             const response = await requestServer('/api/markers/' + encodeURIComponent(id) + '/vehicle', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userId: state.userId, vehicleType }),
+               body: JSON.stringify({ vehicleType }),
             });
             if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
             state.serverOnline = true;
