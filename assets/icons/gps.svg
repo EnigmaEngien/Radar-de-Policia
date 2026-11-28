@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 768" role="img" aria-labelledby="gps-title">
+  <title id="gps-title">Mi ubicación</title>
+  <circle cx="384" cy="384" r="318" fill="#e5e7eb" stroke="#1f1d1d" stroke-width="26"/>
+  <path d="M384 140 538 600 384 520 230 600Z" fill="#1f1d1d"/>
+</svg>

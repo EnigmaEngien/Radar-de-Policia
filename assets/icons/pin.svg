@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 768" role="img" aria-labelledby="pin-title">
+  <title id="pin-title">Marcar ubicación</title>
+  <circle cx="384" cy="384" r="318" fill="#60a5fa" stroke="#1f1d1d" stroke-width="26"/>
+  <path d="M384 168c-101 0-183 82-183 183 0 137 183 300 183 300s183-163 183-300c0-101-82-183-183-183z" fill="#1f1d1d"/>
+  <circle cx="384" cy="351" r="66" fill="#60a5fa"/>
+</svg>

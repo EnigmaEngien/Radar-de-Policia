@@ -1456,11 +1456,11 @@
           els.gpsIcon.innerHTML = '<span class="spinner inline-block h-4 w-4 rounded-full border-2 border-current border-t-transparent"></span>';
           els.gpsBtnLabel.textContent = 'Buscando ubicación…'; els.gpsBtn.disabled = true;
         } else if (state.serverBacked && !state.serverOnline) {
-          els.gpsIcon.textContent = '🚨'; els.gpsBtnLabel.textContent = 'Servidor no disponible'; els.gpsBtn.disabled = true;
+          els.gpsIcon.innerHTML = '<img src="assets/icons/gps.svg" alt="" />'; els.gpsBtnLabel.textContent = 'Servidor no disponible'; els.gpsBtn.disabled = true;
         } else if (state.submittingMarker) {
-          els.gpsIcon.textContent = '🚨'; els.gpsBtnLabel.textContent = 'Guardando…'; els.gpsBtn.disabled = true;
-        } else if (onCooldown) { els.gpsIcon.textContent = '🚨'; els.gpsBtnLabel.textContent = cooldownLabel; els.gpsBtn.disabled = true; }
-        else { els.gpsIcon.textContent = '🚨'; els.gpsBtnLabel.textContent = 'Mi ubicación'; els.gpsBtn.disabled = false; }
+          els.gpsIcon.innerHTML = '<img src="assets/icons/gps.svg" alt="" />'; els.gpsBtnLabel.textContent = 'Guardando…'; els.gpsBtn.disabled = true;
+        } else if (onCooldown) { els.gpsIcon.innerHTML = '<img src="assets/icons/gps.svg" alt="" />'; els.gpsBtnLabel.textContent = cooldownLabel; els.gpsBtn.disabled = true; }
+        else { els.gpsIcon.innerHTML = '<img src="assets/icons/gps.svg" alt="" />'; els.gpsBtnLabel.textContent = 'Mi ubicación'; els.gpsBtn.disabled = false; }
       }
 
       function locate() {
