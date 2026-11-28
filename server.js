@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -14,13 +15,25 @@ const MAX_COMMENT_LENGTH = 280;
 const DUPLICATE_RADIUS_M = 30;
 const MAX_ACTIVE_MARKERS = 10;
 const MAX_REQUEST_BYTES = 16 * 1024;
+const SESSION_COOKIE = 'pr_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
+const USER_ROLES = new Set(['admin', 'user']);
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
 const STATIC_FILES = new Map([
   ['/', 'tracker.html'],
   ['/tracker.html', 'tracker.html'],
+  ['/login.html', 'login.html'],
   ['/assets/css/tracker.css', 'assets/css/tracker.css'],
   ['/assets/js/tracker.js', 'assets/js/tracker.js'],
   ['/assets/icons/camera-marker.svg', 'assets/icons/camera-marker.svg'],
   ['/assets/icons/police-head.svg', 'assets/icons/police-head.svg'],
+  ['/assets/icons/logout.svg', 'assets/icons/logout.svg'],
+  ['/assets/icons/pin.svg', 'assets/icons/pin.svg'],
+  ['/assets/icons/gps.svg', 'assets/icons/gps.svg'],
 ]);
 
 class HttpError extends Error {
@@ -67,13 +80,10 @@ function validateComment(value) {
 }
 
 function validateVehicleSelection(value) {
-  if (!value ||
-      typeof value.userId !== 'string' ||
-      !/^[A-Za-z0-9._-]{1,100}$/.test(value.userId) ||
-      !VEHICLE_TYPES.has(value.vehicleType)) {
+  if (!value || !VEHICLE_TYPES.has(value.vehicleType)) {
     throw new HttpError(400, 'invalid_vehicle_selection');
   }
-  return { userId: value.userId, vehicleType: value.vehicleType };
+  return value.vehicleType;
 }
 
 function isValidHeatmapPoint(point) {
@@ -91,6 +101,76 @@ function isValidComment(comment) {
     comment.text.trim().length > 0 &&
     comment.text.length <= MAX_COMMENT_LENGTH &&
     Number.isFinite(comment.createdAt);
+}
+
+function isValidUser(user) {
+  return user &&
+    typeof user.id === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(user.id) &&
+    typeof user.username === 'string' && USERNAME_PATTERN.test(user.username) &&
+    USER_ROLES.has(user.role) &&
+    typeof user.salt === 'string' && /^[0-9a-f]{32}$/.test(user.salt) &&
+    typeof user.hash === 'string' && /^[0-9a-f]{128}$/.test(user.hash) &&
+    Number.isFinite(user.createdAt) &&
+    (user.suspended === undefined || typeof user.suspended === 'boolean') &&
+    (user.defaultAdmin === undefined || typeof user.defaultAdmin === 'boolean');
+}
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    createdAt: user.createdAt,
+    suspended: Boolean(user.suspended),
+    defaultAdmin: Boolean(user.defaultAdmin),
+  };
+}
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString('hex');
+}
+
+function createUserRecord(username, password, role, now) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return {
+    id: `user-${crypto.randomUUID()}`,
+    username,
+    role,
+    salt,
+    hash: hashPassword(password, salt),
+    createdAt: now,
+  };
+}
+
+function verifyPassword(password, user) {
+  const hash = hashPassword(password, user.salt);
+  const a = Buffer.from(hash, 'hex');
+  const b = Buffer.from(user.hash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function parseCookies(request) {
+  const header = request.headers.cookie;
+  const cookies = {};
+  if (!header) return cookies;
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index === -1) continue;
+    cookies[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return cookies;
+}
+
+function validateUsername(value) {
+  if (typeof value !== 'string' || !USERNAME_PATTERN.test(value)) throw new HttpError(400, 'invalid_username');
+  return value;
+}
+
+function validatePassword(value) {
+  if (typeof value !== 'string' || value.length < MIN_PASSWORD_LENGTH || value.length > MAX_PASSWORD_LENGTH) {
+    throw new HttpError(400, 'invalid_password');
+  }
+  return value;
 }
 
 function validateNewMarker(value, now) {
@@ -136,7 +216,7 @@ function haversineMeters(a, b) {
   return 2 * radius * Math.asin(Math.sqrt(h));
 }
 
-function sendJson(response, status, value) {
+function sendJson(response, status, value, extraHeaders = {}) {
   const body = Buffer.from(JSON.stringify(value), 'utf8');
   response.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -144,6 +224,7 @@ function sendJson(response, status, value) {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Connection': 'close',
+    ...extraHeaders,
   });
   response.end(body);
 }
@@ -184,6 +265,7 @@ function createServer(options = {}) {
   const now = typeof options.now === 'function' ? options.now : Date.now;
   const fetchExternal = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
   const dataFile = options.dataFile || path.join(__dirname, 'data', 'markers.json');
+  const usersFile = options.usersFile || path.join(path.dirname(dataFile), 'users.json');
   fs.mkdirSync(path.dirname(dataFile), { recursive: true });
   if (!options.dataFile && !fs.existsSync(dataFile)) {
     const legacyDataFile = path.join(
@@ -213,6 +295,114 @@ function createServer(options = {}) {
     heatmap = storedHeatmap;
     cameras = storedCameras;
   }
+  let users = [];
+  if (fs.existsSync(usersFile)) {
+    const stored = JSON.parse(fs.readFileSync(usersFile, 'utf8'));
+    const storedUsers = Array.isArray(stored) ? stored : stored && stored.users;
+    if (!Array.isArray(storedUsers) || storedUsers.some((user) => !isValidUser(user))) {
+      throw new Error(`Los datos de usuarios en ${usersFile} no son válidos.`);
+    }
+    users = storedUsers;
+  }
+
+  async function persistUsers() {
+    const temporaryFile = `${usersFile}.${process.pid}.tmp`;
+    await fs.promises.writeFile(temporaryFile, JSON.stringify({ users }, null, 2), 'utf8');
+    await fs.promises.rename(temporaryFile, usersFile);
+  }
+
+  let userQueue = Promise.resolve();
+  function withUserStore(operation) {
+    const result = userQueue.then(operation);
+    userQueue = result.catch(() => {});
+    return result;
+  }
+
+  const sessions = new Map();
+  const loginAttempts = new Map();
+
+  function createSession(userId) {
+    const token = crypto.randomBytes(32).toString('hex');
+    sessions.set(token, { userId, expiresAt: now() + SESSION_TTL_MS });
+    return token;
+  }
+
+  function getSessionUser(request) {
+    const token = parseCookies(request)[SESSION_COOKIE];
+    if (!token) return null;
+    const session = sessions.get(token);
+    if (!session) return null;
+    if (session.expiresAt <= now()) {
+      sessions.delete(token);
+      return null;
+    }
+    session.expiresAt = now() + SESSION_TTL_MS;
+    const user = users.find((item) => item.id === session.userId);
+    if (!user) return null;
+    if (user.suspended) {
+      sessions.delete(token);
+      return null;
+    }
+    return user;
+  }
+
+  function requireSession(request) {
+    const user = getSessionUser(request);
+    if (!user) throw new HttpError(401, 'unauthorized');
+    return user;
+  }
+
+  function requireAdmin(request) {
+    const user = requireSession(request);
+    if (user.role !== 'admin') throw new HttpError(403, 'forbidden');
+    return user;
+  }
+
+  function sessionCookieHeader(token) {
+    return `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+  }
+
+  function clearedSessionCookieHeader() {
+    return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+  }
+
+  function checkLoginAttempts(request, username) {
+    const key = `${request.socket.remoteAddress || ''}|${username.toLowerCase()}`;
+    const currentTime = now();
+    const entry = loginAttempts.get(key);
+    if (entry && entry.resetAt > currentTime && entry.count >= LOGIN_MAX_ATTEMPTS) {
+      throw new HttpError(429, 'too_many_login_attempts');
+    }
+    if (!entry || entry.resetAt <= currentTime) {
+      loginAttempts.set(key, { count: 1, resetAt: currentTime + LOGIN_WINDOW_MS });
+    } else {
+      entry.count += 1;
+    }
+  }
+
+  function clearLoginAttempts(request, username) {
+    loginAttempts.delete(`${request.socket.remoteAddress || ''}|${username.toLowerCase()}`);
+  }
+
+  const adminCredentials = options.admin || (
+    process.env.RADAR_ADMIN_USERNAME && process.env.RADAR_ADMIN_PASSWORD
+      ? { username: process.env.RADAR_ADMIN_USERNAME, password: process.env.RADAR_ADMIN_PASSWORD }
+      : null
+  );
+  if (users.length === 0) {
+    if (adminCredentials) {
+      const username = validateUsername(adminCredentials.username);
+      const password = validatePassword(adminCredentials.password);
+      users.push({ ...createUserRecord(username, password, 'admin', now()), defaultAdmin: true });
+      userQueue = userQueue
+        .then(() => persistUsers())
+        .then(() => console.log(`Cuenta de administrador "${username}" creada en ${usersFile}.`))
+        .catch((error) => console.error('No se pudo guardar la cuenta de administrador:', error));
+    } else {
+      console.warn('No hay cuentas de usuario. Define RADAR_ADMIN_USERNAME y RADAR_ADMIN_PASSWORD para crear la cuenta de administrador.');
+    }
+  }
+
   let markerQueue = Promise.resolve();
 
   function withMarkerStore(operation) {
@@ -275,6 +465,183 @@ function createServer(options = {}) {
         return;
       }
 
+      if (requestUrl.pathname === '/api/auth/login' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        const username = typeof body.username === 'string' ? body.username.trim() : '';
+        const password = typeof body.password === 'string' ? body.password : '';
+        if (!username || !password) throw new HttpError(400, 'invalid_credentials');
+        checkLoginAttempts(request, username);
+        const user = users.find((item) => item.username.toLowerCase() === username.toLowerCase());
+        if (!user || user.suspended || !verifyPassword(password, user)) throw new HttpError(401, 'invalid_credentials');
+        clearLoginAttempts(request, username);
+        const token = createSession(user.id);
+        sendJson(response, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookieHeader(token) });
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/auth/register' && request.method === 'POST') {
+        const body = await readJsonBody(request);
+        const username = typeof body.username === 'string' ? body.username.trim() : '';
+        const password = typeof body.password === 'string' ? body.password : '';
+        if (!username || !password) throw new HttpError(400, 'invalid_credentials');
+        checkLoginAttempts(request, username);
+        const validatedUsername = validateUsername(username);
+        const validatedPassword = validatePassword(password);
+        const user = await withUserStore(async () => {
+          if (users.some((item) => item.username.toLowerCase() === validatedUsername.toLowerCase())) {
+            throw new HttpError(409, 'username_exists');
+          }
+          const record = createUserRecord(validatedUsername, validatedPassword, 'user', now());
+          users.push(record);
+          await persistUsers();
+          return record;
+        });
+        clearLoginAttempts(request, username);
+        const token = createSession(user.id);
+        sendJson(response, 201, { user: publicUser(user) }, { 'Set-Cookie': sessionCookieHeader(token) });
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/auth/logout' && request.method === 'POST') {
+        const token = parseCookies(request)[SESSION_COOKIE];
+        if (token) sessions.delete(token);
+        sendJson(response, 200, { ok: true }, { 'Set-Cookie': clearedSessionCookieHeader() });
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/auth/me' && request.method === 'GET') {
+        const user = getSessionUser(request);
+        if (!user) throw new HttpError(401, 'unauthorized');
+        sendJson(response, 200, { user: publicUser(user) });
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/auth/profile' && request.method === 'PUT') {
+        const sessionUser = requireSession(request);
+        const body = await readJsonBody(request);
+        const result = await withUserStore(async () => {
+          const user = users.find((item) => item.id === sessionUser.id);
+          if (!user) throw new HttpError(401, 'unauthorized');
+          if (body.username !== undefined) {
+            const username = validateUsername(typeof body.username === 'string' ? body.username.trim() : '');
+            if (users.some((item) => item.id !== user.id && item.username.toLowerCase() === username.toLowerCase())) {
+              throw new HttpError(409, 'username_exists');
+            }
+            user.username = username;
+          }
+          if (body.password !== undefined) {
+            const password = validatePassword(body.password);
+            user.salt = crypto.randomBytes(16).toString('hex');
+            user.hash = hashPassword(password, user.salt);
+          }
+          await persistUsers();
+          return publicUser(user);
+        });
+        sendJson(response, 200, { user: result });
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/users' && request.method === 'GET') {
+        requireAdmin(request);
+        sendJson(response, 200, { users: users.map(publicUser) });
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/users' && request.method === 'POST') {
+        requireAdmin(request);
+        const body = await readJsonBody(request);
+        const username = validateUsername(typeof body.username === 'string' ? body.username.trim() : '');
+        const password = validatePassword(body.password);
+        const role = body.role === undefined ? 'user' : body.role;
+        if (!USER_ROLES.has(role)) throw new HttpError(400, 'invalid_role');
+        const created = await withUserStore(async () => {
+          if (users.some((item) => item.username.toLowerCase() === username.toLowerCase())) {
+            throw new HttpError(409, 'username_exists');
+          }
+          const user = createUserRecord(username, password, role, now());
+          users.push(user);
+          await persistUsers();
+          return publicUser(user);
+        });
+        sendJson(response, 201, { user: created });
+        return;
+      }
+
+      const userActionRoute = requestUrl.pathname.match(/^\/api\/users\/([A-Za-z0-9._-]{1,100})\/(password|role|suspend)$/);
+      if (userActionRoute && request.method === 'PUT') {
+        const requester = requireAdmin(request);
+        const id = userActionRoute[1];
+        const action = userActionRoute[2];
+        const body = await readJsonBody(request);
+        const result = await withUserStore(async () => {
+          const user = users.find((item) => item.id === id);
+          if (!user) throw new HttpError(404, 'user_not_found');
+          if (action === 'password') {
+            const password = validatePassword(body.password);
+            user.salt = crypto.randomBytes(16).toString('hex');
+            user.hash = hashPassword(password, user.salt);
+          } else           if (action === 'suspend') {
+            const suspended = body.suspended;
+            if (typeof suspended !== 'boolean') throw new HttpError(400, 'invalid_suspended');
+            if (user.defaultAdmin && suspended) throw new HttpError(409, 'default_admin');
+            if (user.id === requester.id && suspended) throw new HttpError(409, 'cannot_suspend_self');
+            if (user.role === 'admin' && suspended &&
+                users.filter((item) => item.role === 'admin' && !item.suspended).length <= 1) {
+              throw new HttpError(409, 'last_admin');
+            }
+            user.suspended = suspended;
+            if (suspended) {
+              sessions.forEach((session, token) => { if (session.userId === id) sessions.delete(token); });
+            }
+          } else {
+            const role = body.role;
+            if (!USER_ROLES.has(role)) throw new HttpError(400, 'invalid_role');
+            if (user.defaultAdmin && role !== 'admin') throw new HttpError(409, 'default_admin');
+            if (user.id === requester.id) throw new HttpError(409, 'cannot_change_own_role');
+            if (user.role === 'admin' && role !== 'admin' &&
+                users.filter((item) => item.role === 'admin' && !item.suspended).length <= 1) {
+              throw new HttpError(409, 'last_admin');
+            }
+            user.role = role;
+          }
+          await persistUsers();
+          return publicUser(user);
+        });
+        sendJson(response, 200, { user: result });
+        return;
+      }
+
+      const userDeleteRoute = requestUrl.pathname.match(/^\/api\/users\/([A-Za-z0-9._-]{1,100})$/);
+      if (userDeleteRoute && request.method === 'DELETE') {
+        const requester = requireAdmin(request);
+        const id = userDeleteRoute[1];
+        const result = await withUserStore(async () => {
+          const user = users.find((item) => item.id === id);
+          if (!user) throw new HttpError(404, 'user_not_found');
+          if (user.defaultAdmin) throw new HttpError(409, 'default_admin');
+          if (user.id === requester.id) throw new HttpError(409, 'cannot_delete_self');
+          if (user.role === 'admin' && users.filter((item) => item.role === 'admin' && !item.suspended).length <= 1) {
+            throw new HttpError(409, 'last_admin');
+          }
+          await withMarkerStore(async () => {
+            await normalizeStore();
+            const nextMarkers = markers.filter((marker) => marker.userId !== id);
+            const nextCameras = cameras.filter((camera) => camera.userId !== id);
+            if (nextMarkers.length !== markers.length || nextCameras.length !== cameras.length) {
+              await persistState(nextMarkers, heatmap, nextCameras);
+              markers = nextMarkers;
+              cameras = nextCameras;
+            }
+          });
+          users = users.filter((item) => item.id !== id);
+          sessions.forEach((session, token) => { if (session.userId === id) sessions.delete(token); });
+          await persistUsers();
+          return { users: users.map(publicUser), snapshot: getSnapshot() };
+        });
+        sendJson(response, 200, result);
+        return;
+      }
+
       if (requestUrl.pathname === '/api/search' && request.method === 'GET') {
         const query = (requestUrl.searchParams.get('q') || '').trim();
         if (query.length < 3 || query.length > 120) throw new HttpError(400, 'invalid_search_query');
@@ -309,7 +676,8 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/markers' && request.method === 'POST') {
-        const marker = validateNewMarker(await readJsonBody(request), now());
+        const sessionUser = requireSession(request);
+        const marker = { ...validateNewMarker(await readJsonBody(request), now()), userId: sessionUser.id };
         const result = await withMarkerStore(async () => {
           await normalizeStore();
           if (markers.some((existing) => existing.id === marker.id) ||
@@ -340,7 +708,8 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/cameras' && request.method === 'POST') {
-        const camera = validateNewCameraMarker(await readJsonBody(request), now());
+        const sessionUser = requireSession(request);
+        const camera = { ...validateNewCameraMarker(await readJsonBody(request), now()), userId: sessionUser.id };
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
           if (markers.some((existing) => existing.id === camera.id) ||
@@ -359,6 +728,7 @@ function createServer(options = {}) {
 
       const commentRoute = requestUrl.pathname.match(/^\/api\/markers\/([A-Za-z0-9._-]{1,100})\/comment$/);
       if (request.method === 'POST' && commentRoute) {
+        requireSession(request);
         const id = commentRoute[1];
         const text = validateComment(await readJsonBody(request));
         const result = await withMarkerStore(async () => {
@@ -379,18 +749,21 @@ function createServer(options = {}) {
 
       const vehicleRoute = requestUrl.pathname.match(/^\/api\/markers\/([A-Za-z0-9._-]{1,100})\/vehicle$/);
       if (request.method === 'PUT' && vehicleRoute) {
+        const sessionUser = requireSession(request);
         const id = vehicleRoute[1];
-        const selection = validateVehicleSelection(await readJsonBody(request));
+        const vehicleType = validateVehicleSelection(await readJsonBody(request));
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
           const marker = markers.find((existing) => existing.id === id);
           if (!marker) throw new HttpError(404, 'marker_not_found');
-          if (marker.userId !== selection.userId) throw new HttpError(403, 'not_marker_owner');
+          if (marker.userId !== sessionUser.id && sessionUser.role !== 'admin') {
+            throw new HttpError(403, 'not_marker_owner');
+          }
           if (now() >= marker.createdAt + VEHICLE_SELECTION_WINDOW_MS) {
             throw new HttpError(409, 'vehicle_selection_expired');
           }
           const nextMarkers = markers.map((existing) => existing.id === id
-            ? { ...existing, vehicleType: selection.vehicleType }
+            ? { ...existing, vehicleType }
             : existing);
           await persistState(nextMarkers, heatmap);
           markers = nextMarkers;
@@ -402,10 +775,15 @@ function createServer(options = {}) {
 
       const markerPathPrefix = '/api/markers/';
       if (request.method === 'DELETE' && requestUrl.pathname.startsWith(markerPathPrefix)) {
+        const sessionUser = requireSession(request);
         const id = decodeURIComponent(requestUrl.pathname.slice(markerPathPrefix.length));
         if (!/^[A-Za-z0-9._-]{1,100}$/.test(id)) throw new HttpError(400, 'invalid_marker_id');
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
+          const existing = markers.find((marker) => marker.id === id);
+          if (existing && existing.userId !== sessionUser.id && sessionUser.role !== 'admin') {
+            throw new HttpError(403, 'not_marker_owner');
+          }
           const nextMarkers = markers.filter((marker) => marker.id !== id);
           if (nextMarkers.length !== markers.length) {
             await persistState(nextMarkers, heatmap);
@@ -419,15 +797,56 @@ function createServer(options = {}) {
 
       const cameraPathPrefix = '/api/cameras/';
       if (request.method === 'DELETE' && requestUrl.pathname.startsWith(cameraPathPrefix)) {
+        const sessionUser = requireSession(request);
         const id = decodeURIComponent(requestUrl.pathname.slice(cameraPathPrefix.length));
         if (!/^[A-Za-z0-9._-]{1,100}$/.test(id)) throw new HttpError(400, 'invalid_camera_id');
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
+          const existing = cameras.find((camera) => camera.id === id);
+          if (existing && existing.userId !== sessionUser.id && sessionUser.role !== 'admin') {
+            throw new HttpError(403, 'not_camera_owner');
+          }
           const nextCameras = cameras.filter((camera) => camera.id !== id);
           if (nextCameras.length !== cameras.length) {
             await persistState(markers, heatmap, nextCameras);
             cameras = nextCameras;
           }
+          return getSnapshot();
+        });
+        sendJson(response, 200, snapshot);
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/admin/markers' && request.method === 'DELETE') {
+        requireAdmin(request);
+        const snapshot = await withMarkerStore(async () => {
+          await normalizeStore();
+          markers = [];
+          await persistState(markers, heatmap, cameras);
+          return getSnapshot();
+        });
+        sendJson(response, 200, snapshot);
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/admin/cameras' && request.method === 'DELETE') {
+        requireAdmin(request);
+        const snapshot = await withMarkerStore(async () => {
+          await normalizeStore();
+          cameras = [];
+          await persistState(markers, heatmap, cameras);
+          return getSnapshot();
+        });
+        sendJson(response, 200, snapshot);
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/admin/heatmap' && request.method === 'DELETE') {
+        requireAdmin(request);
+        const snapshot = await withMarkerStore(async () => {
+          await normalizeStore();
+          heatmap = [];
+          await persistState(markers, heatmap, cameras);
           return getSnapshot();
         });
         sendJson(response, 200, snapshot);
@@ -489,7 +908,24 @@ function printAccessUrls(port) {
   }
 }
 
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const index = trimmed.indexOf('=');
+    if (index === -1) continue;
+    const key = trimmed.slice(0, index).trim();
+    let value = trimmed.slice(index + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (key && process.env[key] === undefined) process.env[key] = value;
+  }
+}
+
 if (require.main === module) {
+  loadEnvFile(path.join(__dirname, '.env'));
   const port = Number(process.env.PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('PORT debe ser un número entero entre 1 y 65535.');
