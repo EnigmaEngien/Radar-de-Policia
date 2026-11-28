@@ -85,6 +85,12 @@
         class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-600 text-white transition-colors hover:bg-blue-700 active:scale-95 dark:bg-sky-500 dark:text-gray-900 dark:hover:bg-sky-400">
         <span id="theme-icon" class="text-lg leading-none">🌙</span>
       </button>
+
+      <!-- Cuenta -->
+      <button id="account-btn" type="button" aria-label="Cuenta" title="Cuenta"
+        class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gray-100 text-sm font-bold text-gray-700 transition-colors hover:bg-gray-200 active:scale-95 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+        <span id="account-btn-label">🔑</span>
+      </button>
     </div>
   </header>
 
@@ -156,9 +162,9 @@
 
   <!-- Ventana flotante de configuración -->
   <div id="settings-modal" class="fixed inset-0 z-[3500] hidden place-items-center bg-black/50 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-900">
+    <div class="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-gray-900">
       <div class="mb-4 flex items-center justify-between">
-        <h2 id="settings-title" class="text-lg font-bold text-gray-900 dark:text-white">⚙️ Configuración</h2>
+        <h2 id="settings-title" class="text-lg font-bold text-gray-900 dark:text-white">⚙️ Configuración Avanzada</h2>
         <button id="settings-close" type="button" aria-label="Cerrar configuración" title="Cerrar" class="grid h-10 w-10 place-items-center rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
           <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -218,9 +224,6 @@
       </section>
       <section class="mb-6 border-t border-gray-200 pt-4 dark:border-gray-700">
         <h3 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Configuración</h3>
-        <button id="settings-btn" type="button" class="mb-2 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-700 dark:bg-sky-500 dark:text-gray-900 dark:hover:bg-sky-400">
-          ⚙️ Cuenta y administración
-        </button>
         <label class="settings-option flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-gray-200 bg-gray-100 p-3 text-sm transition-colors hover:bg-gray-200 dark:border-gray-700 dark:bg-gray-800 dark:hover:bg-gray-700">
           <span>Modo de marcado continuo</span>
           <input id="keep-placement" type="checkbox" class="settings-toggle" />
@@ -237,6 +240,9 @@
           <span>Ocultar cámaras fijas</span>
           <input id="hide-camera-icons" type="checkbox" class="settings-toggle" />
         </label>
+        <button id="settings-btn" type="button" class="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-blue-700 dark:bg-sky-500 dark:text-gray-900 dark:hover:bg-sky-400">
+          ⚙️ Configuración Avanzada
+        </button>
       </section>
       <section class="mb-6 border-t border-gray-200 pt-4 dark:border-gray-700">
         <h3 class="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Ubicación predeterminada</h3>
@@ -251,6 +257,11 @@
           </div>
         </div>
       </section>
+      </div>
+      <div class="shrink-0 border-t border-black/5 bg-white/85 p-5 backdrop-blur-md dark:border-white/10 dark:bg-gray-900/85">
+        <button id="logout-btn" type="button" class="hidden w-full rounded-xl bg-red-600 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-red-700 dark:bg-red-500 dark:text-gray-900 dark:hover:bg-red-400">
+          🚪 Cerrar sesión
+        </button>
       </div>
       <details class="privacy-disclosure relative shrink-0 border-t border-black/5 bg-white/85 backdrop-blur-md dark:border-white/10 dark:bg-gray-900/85">
         <summary class="flex min-h-14 cursor-pointer list-none items-center justify-between px-5 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">

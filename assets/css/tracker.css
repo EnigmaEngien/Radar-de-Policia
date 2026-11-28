@@ -351,5 +351,28 @@
     .settings-user-actions button:hover { background: #d1d5db; }
     html.dark .settings-user-actions button { background: #374151; color: #f3f4f6; }
     html.dark .settings-user-actions button:hover { background: #4b5563; }
+    .settings-layout { display: flex; gap: 1rem; align-items: flex-start; }
+    .settings-nav { display: flex; flex-direction: column; gap: 0.35rem; width: 8.5rem; flex-shrink: 0; }
+    .settings-nav-btn {
+      border: 0; cursor: pointer; text-align: left; border-radius: 0.6rem; padding: 0.5rem 0.7rem;
+      font-size: 0.8125rem; font-weight: 600; background: #f3f4f6; color: #374151;
+    }
+    .settings-nav-btn:hover { background: #e5e7eb; }
+    .settings-nav-btn.is-active { background: #2563eb; color: #fff; }
+    html.dark .settings-nav-btn { background: #1f2937; color: #f3f4f6; }
+    html.dark .settings-nav-btn:hover { background: #374151; }
+    html.dark .settings-nav-btn.is-active { background: #0ea5e9; color: #111827; }
+    .settings-content { flex: 1; min-width: 0; }
+    .settings-suspended-badge { font-size: 0.65rem; font-weight: 700; text-transform: uppercase; padding: 0.1rem 0.4rem; border-radius: 9999px; background: #fee2e2; color: #b91c1c; margin-left: 0.35rem; }
+    html.dark .settings-suspended-badge { background: rgba(220,38,38,0.2); color: #fca5a5; }
+    .settings-danger-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid #fecaca; border-radius: 0.75rem; background: #fef2f2; margin-bottom: 0.5rem; font-size: 0.8125rem; }
+    html.dark .settings-danger-row { border-color: rgba(220,38,38,0.4); background: rgba(220,38,38,0.08); }
+    .settings-danger-row p { margin: 0; color: #7f1d1d; }
+    html.dark .settings-danger-row p { color: #fca5a5; }
+    .account-avatar {
+      width: 2.5rem; height: 2.5rem; border-radius: 9999px; display: grid; place-items: center;
+      background: #2563eb; color: #fff; font-weight: 700; font-size: 1rem; text-transform: uppercase;
+    }
+    html.dark .account-avatar { background: #0ea5e9; color: #111827; }
     html.dark .search-pin { border-color: #38bdf8; background: rgba(56,189,248,0.15); }
     @keyframes pulse-search { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.25); opacity: 0.6; } }

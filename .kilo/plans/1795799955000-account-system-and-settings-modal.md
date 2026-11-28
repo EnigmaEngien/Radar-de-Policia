@@ -49,6 +49,17 @@
 - Extend `test/server.test.js` (existing `createServer` options pattern; add `options.admin` + temp `usersFile`): admin bootstrap, login ok/bad, `/api/auth/me`, admin creates user, non-admin 403 on `/api/users`, 401 without session on POST marker, marker gets session `userId`, foreign DELETE 403 / admin DELETE ok, user delete cascades markers, last-admin protection.
 - Manual: `RADAR_ADMIN_USERNAME=admin RADAR_ADMIN_PASSWORD=... npm start`; two browser sessions; verify modal blur, login, admin CRUD, gating when logged out; `file://` still anonymous. Run `npm test`.
 
+## Change during implementation (agreed with user)
+- Login/signup moved to a **separate page `login.html`** (tabs "Entrar" / "Crear cuenta"). `POST /api/auth/register` allows open self-registration with role `user`. Tracker stays view-only when logged out; any action requiring an account redirects to `/login.html` (also after logout). The settings modal no longer contains a login form — logged-out it shows a button to `/login.html`; logged-in it shows account + logout + (admin-only) user management. Admin account creation in the panel is unchanged.
+
+## Change during implementation (agreed with user)
+- Admin panel redesigned as a two-pane modal: left nav with **Usuarios / Datos / General**, right side shows the active section.
+  - Usuarios: create user, per-user reset password, role toggle, **suspend/reactivate** (new `suspended` flag; suspended users can't log in and their sessions are killed; last-admin/self protected), delete (cascades markers/cameras).
+  - Datos: wipe all markers (`DELETE /api/admin/markers`), all cameras (`/api/admin/cameras`), heatmap history (`/api/admin/heatmap`) — all admin-only, persisted.
+  - General: account info + server status (health, counts).
+- Sidebar: "⚙️ Configuración Avanzada" moved to the bottom of the Configuración section; red "🚪 Cerrar sesión" button pinned at the sidebar bottom (visible when logged in; logout redirects to `/login.html`).
+- Topbar: account button right of the theme switch — 🔑 login icon when logged out (click → `/login.html`), avatar with the username initial when logged in (click → settings modal).
+
 ## Task order
 1. server.js auth core (users store, sessions, cookies, bootstrap, auth routes, guards, ownership checks)
 2. test/server.test.js coverage; `npm test` green

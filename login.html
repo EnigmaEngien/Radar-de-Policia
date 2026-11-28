@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es-PY">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111827" />
+  <link rel="icon" href="assets/icons/police-head.svg" type="image/svg+xml" />
+  <title>Entrar · Radar Policial</title>
+
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pr.theme.v1');
+        if (!t) {
+          t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        if (t === 'dark') document.documentElement.classList.add('dark');
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    })();
+  </script>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class', theme: { extend: { colors: { brand: { light: '#2563EB', dark: '#38BDF8' } } } } };
+  </script>
+  <link rel="stylesheet" href="./assets/css/tracker.css" />
+  <style>
+    body { min-height: 100vh; display: grid; place-items: center; padding: 1rem;
+      background: #f3f4f6; }
+    html.dark body { background: #111827; }
+    .login-card { width: 100%; max-width: 22rem; border-radius: 1rem; padding: 1.5rem;
+      background: #fff; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25); }
+    html.dark .login-card { background: #1f2937; }
+    .login-tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+    .login-tab { flex: 1; border: 0; cursor: pointer; border-radius: 0.75rem; padding: 0.55rem;
+      font-weight: 600; font-size: 0.875rem; background: #e5e7eb; color: #374151; }
+    .login-tab:hover { background: #d1d5db; }
+    .login-tab.is-active { background: #2563eb; color: #fff; }
+    html.dark .login-tab { background: #374151; color: #f3f4f6; }
+    html.dark .login-tab.is-active { background: #0ea5e9; color: #111827; }
+    .login-error { display: none; margin-bottom: 0.5rem; font-size: 0.8125rem; color: #b91c1c; }
+    html.dark .login-error { color: #fca5a5; }
+    .login-error.is-visible { display: block; }
+  </style>
+</head>
+
+<body>
+  <main class="login-card">
+    <div class="mb-4 flex items-center gap-2">
+      <span class="police-emblem" aria-hidden="true"><img src="assets/icons/police-head.svg" alt="" style="width:28px;height:28px" /></span>
+      <h1 class="text-lg font-bold text-gray-900 dark:text-white">Radar Policial</h1>
+    </div>
+
+    <div class="login-tabs" role="tablist">
+      <button id="tab-login" type="button" role="tab" class="login-tab is-active">Entrar</button>
+      <button id="tab-register" type="button" role="tab" class="login-tab">Crear cuenta</button>
+    </div>
+
+    <p id="login-error" class="login-error" role="alert"></p>
+
+    <form id="auth-form">
+      <input id="auth-username" class="settings-input" type="text" autocomplete="username" placeholder="Usuario" required minlength="3" maxlength="32" />
+      <input id="auth-password" class="settings-input" type="password" autocomplete="current-password" placeholder="Contraseña (mín. 8 caracteres)" required minlength="8" />
+      <button id="auth-submit" type="submit" class="settings-btn">Entrar</button>
+    </form>
+    <p class="settings-hint">Al entrar o crear una cuenta aceptas que tus avisos se compartan con los demás participantes del servidor de pruebas.</p>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+      var mode = 'login';
+      var tabLogin = document.getElementById('tab-login');
+      var tabRegister = document.getElementById('tab-register');
+      var form = document.getElementById('auth-form');
+      var usernameInput = document.getElementById('auth-username');
+      var passwordInput = document.getElementById('auth-password');
+      var submitBtn = document.getElementById('auth-submit');
+      var errorEl = document.getElementById('login-error');
+
+      function setMode(next) {
+        mode = next;
+        tabLogin.classList.toggle('is-active', mode === 'login');
+        tabRegister.classList.toggle('is-active', mode === 'register');
+        submitBtn.textContent = mode === 'login' ? 'Entrar' : 'Crear cuenta';
+        passwordInput.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
+        passwordInput.placeholder = mode === 'login' ? 'Contraseña' : 'Contraseña (mín. 8 caracteres)';
+        hideError();
+      }
+      function showError(message) {
+        errorEl.textContent = message;
+        errorEl.classList.add('is-visible');
+      }
+      function hideError() {
+        errorEl.textContent = '';
+        errorEl.classList.remove('is-visible');
+      }
+      tabLogin.addEventListener('click', function () { setMode('login'); });
+      tabRegister.addEventListener('click', function () { setMode('register'); });
+
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        hideError();
+        submitBtn.disabled = true;
+        try {
+          var response = await fetch(mode === 'login' ? '/api/auth/login' : '/api/auth/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              username: usernameInput.value.trim(),
+              password: passwordInput.value,
+            }),
+          });
+          var data = await response.json().catch(function () { return {}; });
+          if (!response.ok) {
+            if (response.status === 409) showError('Ese usuario ya existe. Prueba a entrar.');
+            else if (response.status === 401) showError('Usuario o contraseña incorrectos.');
+            else if (response.status === 429) showError('Demasiados intentos. Espera un minuto.');
+            else if (response.status === 400) showError('Revisa el usuario (3–32 caracteres) y la contraseña (mín. 8).');
+            else showError('No se pudo completar la solicitud.');
+            return;
+          }
+          window.location.href = '/';
+        } catch (error) {
+          showError('Sin conexión con el servidor.');
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+
+      (async function () {
+        try {
+          var response = await fetch('/api/auth/me', { credentials: 'same-origin' });
+          if (response.ok) window.location.href = '/';
+        } catch (error) {}
+      })();
+    })();
+  </script>
+</body>
+</html>

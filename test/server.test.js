@@ -448,6 +448,155 @@ test('rejects duplicate nearby markers, concurrent duplicates and malformed coor
   });
 });
 
+test('serves the login page', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/login.html`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.match(await response.text(), /id="auth-form"/);
+  }, { admin: null });
+});
+
+test('open registration creates user accounts, sets a session and blocks admin routes for them', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const register = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'nuevo', password: 'nuevo-password-1' }),
+    });
+    assert.equal(register.status, 201);
+    const registerData = await register.json();
+    assert.equal(registerData.user.username, 'nuevo');
+    assert.equal(registerData.user.role, 'user');
+    assert.equal(registerData.user.hash, undefined);
+    const cookie = (register.headers.get('set-cookie') || '').match(/pr_session=[^;]+/)[0];
+
+    const me = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie } })).json();
+    assert.equal(me.user.username, 'nuevo');
+
+    assert.equal((await fetch(`${baseUrl}/api/users`, { headers: { cookie } })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: helpers.jsonHeaders(cookie),
+      body: JSON.stringify({ username: 'otro', password: 'otro-password-1' }),
+    })).status, 403);
+
+    const duplicate = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'NUEVO', password: 'nuevo-password-2' }),
+    });
+    assert.equal(duplicate.status, 409);
+
+    const shortPassword = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'corto', password: 'short' }),
+    });
+    assert.equal(shortPassword.status, 400);
+
+    const badUsername = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'a', password: 'long-enough-password' }),
+    });
+    assert.equal(badUsername.status, 400);
+
+    const usersFile = path.join(path.dirname(dataFile), 'users.json');
+    const stored = JSON.parse(fs.readFileSync(usersFile, 'utf8')).users;
+    assert.equal(stored.length, 2);
+    assert.equal(stored.filter((user) => user.role === 'admin').length, 1);
+    assert.equal(stored.filter((user) => user.role === 'user').length, 1);
+
+    const marker = createMarker({ id: 'register-marker' });
+    const created = await fetch(`${baseUrl}/api/markers`, {
+      method: 'POST',
+      headers: helpers.jsonHeaders(cookie),
+      body: JSON.stringify(marker),
+    });
+    assert.equal(created.status, 201);
+    assert.equal((await created.json()).markers[0].userId, registerData.user.id);
+  });
+});
+
+test('admin can suspend users and wipe map data, with proper guards', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const adminCookie = await helpers.login();
+    await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1', role: 'user' }),
+    });
+    const aliceCookie = await helpers.login('alice', 'alice-password-1');
+    const users = await (await fetch(`${baseUrl}/api/users`, { headers: { cookie: adminCookie } })).json();
+    const alice = users.users.find((user) => user.username === 'alice');
+
+    await fetch(`${baseUrl}/api/markers`, {
+      method: 'POST',
+      headers: helpers.jsonHeaders(aliceCookie),
+      body: JSON.stringify(createMarker({ id: 'wipe-marker' })),
+    });
+    await fetch(`${baseUrl}/api/cameras`, {
+      method: 'POST',
+      headers: helpers.jsonHeaders(aliceCookie),
+      body: JSON.stringify({ id: 'wipe-camera', lat: -22.4, lng: -60.1, createdAt: getNow(), userId: 'x' }),
+    });
+
+    assert.equal((await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE', headers: { cookie: aliceCookie } })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE' })).status, 401);
+
+    const wipedMarkers = await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    assert.equal(wipedMarkers.status, 200);
+    assert.deepEqual((await wipedMarkers.json()).markers, []);
+    assert.deepEqual(JSON.parse(fs.readFileSync(dataFile, 'utf8')).markers, []);
+
+    const wipedCameras = await fetch(`${baseUrl}/api/admin/cameras`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    assert.equal(wipedCameras.status, 200);
+    assert.deepEqual((await wipedCameras.json()).cameras, []);
+
+    const wipedHeatmap = await fetch(`${baseUrl}/api/admin/heatmap`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    assert.equal(wipedHeatmap.status, 200);
+    assert.deepEqual((await wipedHeatmap.json()).heatmap, []);
+
+    assert.equal((await fetch(`${baseUrl}/api/users/${alice.id}/suspend`, {
+      method: 'PUT',
+      headers: helpers.jsonHeaders(aliceCookie),
+      body: JSON.stringify({ suspended: true }),
+    })).status, 403);
+
+    const suspended = await fetch(`${baseUrl}/api/users/${alice.id}/suspend`, {
+      method: 'PUT',
+      headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ suspended: true }),
+    });
+    assert.equal(suspended.status, 200);
+    assert.equal((await suspended.json()).user.suspended, true);
+
+    assert.equal((await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: aliceCookie } })).status, 401);
+    const relogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1' }),
+    });
+    assert.equal(relogin.status, 401);
+
+    const adminId = users.users.find((user) => user.username === 'admin').id;
+    assert.equal((await fetch(`${baseUrl}/api/users/${adminId}/suspend`, {
+      method: 'PUT',
+      headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ suspended: true }),
+    })).status, 409);
+
+    const reactivated = await fetch(`${baseUrl}/api/users/${alice.id}/suspend`, {
+      method: 'PUT',
+      headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ suspended: false }),
+    });
+    assert.equal(reactivated.status, 200);
+    await helpers.login('alice', 'alice-password-1');
+  });
+});
+
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
   await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
     assert.equal((await fetch(`${baseUrl}/api/auth/me`)).status, 401);

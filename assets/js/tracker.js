@@ -187,13 +187,37 @@
         state.account = account;
         writeJSON(K.account, account);
         if (account) state.userId = account.id;
+        updateAccountButton();
         if (els.settingsModal && !els.settingsModal.classList.contains('hidden')) renderSettingsBody();
+      }
+
+      function updateAccountButton() {
+        if (!els.accountBtn) return;
+        if (state.account) {
+          els.accountBtn.classList.add('account-avatar');
+          els.accountBtnLabel.textContent = state.account.username.charAt(0);
+          els.accountBtn.title = state.account.username + ' — abrir configuración avanzada';
+          els.accountBtn.setAttribute('aria-label', 'Cuenta de ' + state.account.username);
+        } else {
+          els.accountBtn.classList.remove('account-avatar');
+          els.accountBtnLabel.textContent = '🔑';
+          els.accountBtn.title = 'Entrar / crear cuenta';
+          els.accountBtn.setAttribute('aria-label', 'Entrar');
+        }
+        if (els.logoutBtn) els.logoutBtn.classList.toggle('hidden', !state.account);
+      }
+
+      async function logout() {
+        try { await requestServer('/api/auth/logout', { method: 'POST' }); } catch (_) {}
+        setAccount(null);
+        showToast('info', '👋 Sesión cerrada');
+        window.location.href = '/login.html';
       }
 
       function requireAccount() {
         if (state.serverBacked && !state.account) {
-          showToast('warning', '🔒 Inicia sesión en «Cuenta y administración» para continuar');
-          openSettingsModal();
+          showToast('warning', '🔒 Inicia sesión para continuar');
+          window.location.href = '/login.html';
           return false;
         }
         return true;
@@ -212,6 +236,13 @@
         els.settingsModal.classList.remove('grid');
       }
 
+      const SETTINGS_SECTIONS = [
+        { id: 'usuarios', label: '👥 Usuarios' },
+        { id: 'datos', label: '🗺️ Datos' },
+        { id: 'general', label: '⚙️ General' },
+      ];
+      let settingsSection = 'usuarios';
+
       function renderSettingsBody() {
         const body = els.settingsBody;
         if (!body) return;
@@ -222,86 +253,140 @@
         if (!state.account) {
           body.innerHTML =
             '<section class="settings-section">' +
-            '<h3>Iniciar sesión</h3>' +
-            '<form id="settings-login-form">' +
-            '<input id="settings-login-username" class="settings-input" type="text" autocomplete="username" placeholder="Usuario" required />' +
-            '<input id="settings-login-password" class="settings-input" type="password" autocomplete="current-password" placeholder="Contraseña" required />' +
-            '<button type="submit" class="settings-btn">Entrar</button>' +
-            '<p class="settings-hint">Las cuentas las crea el administrador del servidor.</p>' +
-            '</form></section>';
-          const form = body.querySelector('#settings-login-form');
-          form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const username = form.querySelector('#settings-login-username').value.trim();
-            const password = form.querySelector('#settings-login-password').value;
-            const button = form.querySelector('button[type="submit"]');
-            button.disabled = true;
-            try {
-              const data = await requestServer('/api/auth/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password }),
-              });
-              setAccount(data.user);
-              showToast('success', '✅ Sesión iniciada como ' + data.user.username);
-            } catch (error) {
-              if (error.status === 429) showToast('warning', '⏳ Demasiados intentos. Espera un minuto.');
-              else if (error.status === 401) showToast('error', '❌ Usuario o contraseña incorrectos');
-              else showToast('error', '❌ No se pudo iniciar sesión');
-            } finally {
-              button.disabled = false;
-            }
-          });
+            '<h3>Cuenta</h3>' +
+            '<p class="settings-hint">No has iniciado sesión. Usa la página de acceso para entrar o crear una cuenta.</p>' +
+            '<button id="settings-go-login" type="button" class="settings-btn">🔑 Ir a entrar / crear cuenta</button>' +
+            '</section>';
+          body.querySelector('#settings-go-login').addEventListener('click', () => { window.location.href = '/login.html'; });
           return;
         }
-        let html =
+        const isAdmin = state.account.role === 'admin';
+        if (!isAdmin) settingsSection = 'general';
+        let html = '';
+        if (isAdmin) {
+          html += '<div class="settings-layout"><nav class="settings-nav" aria-label="Secciones">' +
+            SETTINGS_SECTIONS.map((section) =>
+              '<button type="button" class="settings-nav-btn' + (settingsSection === section.id ? ' is-active' : '') +
+              '" data-settings-section="' + section.id + '">' + section.label + '</button>'
+            ).join('') +
+            '</nav><div class="settings-content" id="settings-content"></div></div>';
+        } else {
+          html += '<div id="settings-content"></div>';
+        }
+        body.innerHTML = html;
+        body.querySelectorAll('[data-settings-section]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            settingsSection = btn.getAttribute('data-settings-section');
+            renderSettingsBody();
+          });
+        });
+        renderSettingsSection();
+      }
+
+      function renderSettingsSection() {
+        const content = els.settingsBody && els.settingsBody.querySelector('#settings-content');
+        if (!content || !state.account) return;
+        const isAdmin = state.account.role === 'admin';
+        if (isAdmin && settingsSection === 'usuarios') renderUsersSection(content);
+        else if (isAdmin && settingsSection === 'datos') renderDataSection(content);
+        else renderGeneralSection(content);
+      }
+
+      function renderGeneralSection(content) {
+        const account = state.account;
+        content.innerHTML =
           '<section class="settings-section">' +
           '<h3>Cuenta</h3>' +
           '<div class="settings-account-row">' +
-          '<div class="settings-user-meta"><div class="settings-user-name">👤 ' + escapeHtml(state.account.username) + '</div>' +
-          '<span class="settings-role-badge' + (state.account.role === 'admin' ? ' settings-role-badge--admin' : '') + '">' + (state.account.role === 'admin' ? 'Administrador' : 'Usuario') + '</span></div>' +
-          '<button id="settings-logout-btn" type="button" class="settings-btn settings-btn-secondary" style="width:auto">Salir</button>' +
-          '</div></section>';
-        if (state.account.role === 'admin') {
-          html +=
-            '<section class="settings-section">' +
-            '<h3>Usuarios</h3>' +
-            '<div id="settings-user-list" class="settings-user-list"></div>' +
-            '<form id="settings-create-user-form">' +
-            '<input id="settings-new-username" class="settings-input" type="text" placeholder="Nuevo usuario" required minlength="3" maxlength="32" />' +
-            '<input id="settings-new-password" class="settings-input" type="password" placeholder="Contraseña (mín. 8 caracteres)" required minlength="8" />' +
-            '<select id="settings-new-role" class="settings-input"><option value="user">Usuario</option><option value="admin">Administrador</option></select>' +
-            '<button type="submit" class="settings-btn">Crear usuario</button>' +
-            '</form></section>';
-        }
-        body.innerHTML = html;
-        body.querySelector('#settings-logout-btn').addEventListener('click', async () => {
-          try { await requestServer('/api/auth/logout', { method: 'POST' }); } catch (_) {}
-          setAccount(null);
-          showToast('info', '👋 Sesión cerrada');
+          '<div class="settings-user-meta"><div class="settings-user-name">👤 ' + escapeHtml(account.username) + '</div>' +
+          '<span class="settings-role-badge' + (account.role === 'admin' ? ' settings-role-badge--admin' : '') + '">' + (account.role === 'admin' ? 'Administrador' : 'Usuario') + '</span></div>' +
+          '<button id="settings-logout-btn" type="button" class="settings-btn settings-btn-danger" style="width:auto">🚪 Salir</button>' +
+          '</div></section>' +
+          '<section class="settings-section">' +
+          '<h3>Servidor</h3>' +
+          '<div id="settings-server-info" class="settings-hint">Comprobando…</div>' +
+          '</section>';
+        content.querySelector('#settings-logout-btn').addEventListener('click', logout);
+        requestServer('/api/health')
+          .then(() => requestServer('/api/markers'))
+          .then((snapshot) => {
+            const info = content.querySelector('#settings-server-info');
+            if (!info) return;
+            info.textContent = 'Servidor de pruebas activo · ' + (snapshot.markers ? snapshot.markers.length : 0) + ' marcadores · ' +
+              (snapshot.cameras ? snapshot.cameras.length : 0) + ' cámaras · ' +
+              (snapshot.heatmap ? snapshot.heatmap.length : 0) + ' puntos de calor';
+          })
+          .catch(() => {
+            const info = content.querySelector('#settings-server-info');
+            if (info) info.textContent = 'No se pudo consultar el estado del servidor.';
+          });
+      }
+
+      function renderUsersSection(content) {
+        content.innerHTML =
+          '<section class="settings-section">' +
+          '<h3>Usuarios</h3>' +
+          '<div id="settings-user-list" class="settings-user-list"></div>' +
+          '<form id="settings-create-user-form">' +
+          '<input id="settings-new-username" class="settings-input" type="text" placeholder="Nuevo usuario" required minlength="3" maxlength="32" />' +
+          '<input id="settings-new-password" class="settings-input" type="password" placeholder="Contraseña (mín. 8 caracteres)" required minlength="8" />' +
+          '<select id="settings-new-role" class="settings-input"><option value="user">Usuario</option><option value="admin">Administrador</option></select>' +
+          '<button type="submit" class="settings-btn">Crear usuario</button>' +
+          '</form></section>';
+        loadSettingsUsers();
+        content.querySelector('#settings-create-user-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const username = content.querySelector('#settings-new-username').value.trim();
+          const password = content.querySelector('#settings-new-password').value;
+          const role = content.querySelector('#settings-new-role').value;
+          try {
+            await requestServer('/api/users', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username, password, role }),
+            });
+            showToast('success', '✅ Usuario creado');
+            e.target.reset();
+            loadSettingsUsers();
+          } catch (error) {
+            if (error.status === 409) showToast('warning', '⚠️ Ese usuario ya existe');
+            else showToast('error', '❌ No se pudo crear el usuario');
+          }
         });
-        if (state.account.role === 'admin') {
-          loadSettingsUsers();
-          body.querySelector('#settings-create-user-form').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const username = body.querySelector('#settings-new-username').value.trim();
-            const password = body.querySelector('#settings-new-password').value;
-            const role = body.querySelector('#settings-new-role').value;
+      }
+
+      function renderDataSection(content) {
+        content.innerHTML =
+          '<section class="settings-section">' +
+          '<h3>Datos</h3>' +
+          '<div class="settings-danger-row"><p>Quita todos los marcadores activos del mapa.</p>' +
+          '<button type="button" class="settings-btn settings-btn-danger" data-wipe="markers">🗑️ Borrar marcadores</button></div>' +
+          '<div class="settings-danger-row"><p>Quita todas las cámaras fijas del mapa.</p>' +
+          '<button type="button" class="settings-btn settings-btn-danger" data-wipe="cameras">🗑️ Borrar cámaras</button></div>' +
+          '<div class="settings-danger-row"><p>Quita todo el historial del mapa de calor.</p>' +
+          '<button type="button" class="settings-btn settings-btn-danger" data-wipe="heatmap">🗑️ Borrar mapa de calor</button></div>' +
+          '</section>';
+        const labels = {
+          markers: ['todos los marcadores', '¿Quitar todos los marcadores activos?'],
+          cameras: ['todas las cámaras', '¿Quitar todas las cámaras fijas?'],
+          heatmap: ['el mapa de calor', '¿Borrar todo el historial del mapa de calor?'],
+        };
+        content.querySelectorAll('[data-wipe]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const kind = btn.getAttribute('data-wipe');
+            if (!window.confirm(labels[kind][1])) return;
+            btn.disabled = true;
             try {
-              await requestServer('/api/users', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password, role }),
-              });
-              showToast('success', '✅ Usuario creado');
-              e.target.reset();
-              loadSettingsUsers();
+              await requestServer('/api/admin/' + kind, { method: 'DELETE' });
+              showToast('success', '🗑️ Se quitó ' + labels[kind][0]);
+              refreshSharedMarkers();
             } catch (error) {
-              if (error.status === 409) showToast('warning', '⚠️ Ese usuario ya existe');
-              else showToast('error', '❌ No se pudo crear el usuario');
+              showToast('error', '❌ No se pudo borrar ' + labels[kind][0]);
+            } finally {
+              btn.disabled = false;
             }
           });
-        }
+        });
       }
 
       async function loadSettingsUsers() {
@@ -331,6 +416,12 @@
           const name = document.createElement('div');
           name.className = 'settings-user-name';
           name.textContent = user.username;
+          if (user.suspended) {
+            const suspendedBadge = document.createElement('span');
+            suspendedBadge.className = 'settings-suspended-badge';
+            suspendedBadge.textContent = 'Suspendido';
+            name.appendChild(suspendedBadge);
+          }
           const badge = document.createElement('span');
           badge.className = 'settings-role-badge' + (user.role === 'admin' ? ' settings-role-badge--admin' : '');
           badge.textContent = user.role === 'admin' ? 'Administrador' : 'Usuario';
@@ -373,6 +464,24 @@
               showToast('error', error.status === 409 ? '❌ No se puede quitar el último administrador' : '❌ No se pudo cambiar el rol');
             }
           });
+          const suspendBtn = document.createElement('button');
+          suspendBtn.type = 'button';
+          suspendBtn.textContent = user.suspended ? '✅ Reactivar' : '⛔ Suspender';
+          suspendBtn.disabled = isSelf && !user.suspended;
+          suspendBtn.title = user.suspended ? 'Reactivar cuenta' : 'Suspender cuenta (cierra su sesión)';
+          suspendBtn.addEventListener('click', async () => {
+            try {
+              await requestServer('/api/users/' + encodeURIComponent(user.id) + '/suspend', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ suspended: !user.suspended }),
+              });
+              showToast('success', user.suspended ? '✅ Cuenta reactivada' : '⛔ Cuenta suspendida');
+              loadSettingsUsers();
+            } catch (error) {
+              showToast('error', error.status === 409 ? '❌ No se puede suspender al administrador principal' : '❌ No se pudo cambiar el estado de la cuenta');
+            }
+          });
           const deleteBtn = document.createElement('button');
           deleteBtn.type = 'button';
           deleteBtn.textContent = '🗑️';
@@ -390,7 +499,7 @@
               showToast('error', error.status === 409 ? '❌ No se puede eliminar al administrador principal' : '❌ No se pudo eliminar el usuario');
             }
           });
-          actions.appendChild(resetBtn); actions.appendChild(roleBtn); actions.appendChild(deleteBtn);
+          actions.appendChild(resetBtn); actions.appendChild(roleBtn); actions.appendChild(suspendBtn); actions.appendChild(deleteBtn);
           row.appendChild(meta); row.appendChild(actions);
           listEl.appendChild(row);
         }
@@ -519,6 +628,7 @@
         searchInput: $('#search-input'), searchResults: $('#search-results'), searchClear: $('#search-clear'),
         settingsBtn: $('#settings-btn'), settingsModal: $('#settings-modal'), settingsClose: $('#settings-close'),
         settingsBody: $('#settings-body'),
+        accountBtn: $('#account-btn'), accountBtnLabel: $('#account-btn-label'), logoutBtn: $('#logout-btn'),
       };
 
       function getInitialTheme() {
@@ -1645,6 +1755,12 @@
         els.settingsBtn.addEventListener('click', () => { setSidebarOpen(false); openSettingsModal(); });
         els.settingsClose.addEventListener('click', closeSettingsModal);
         els.settingsModal.addEventListener('click', (e) => { if (e.target === els.settingsModal) closeSettingsModal(); });
+        els.accountBtn.addEventListener('click', () => {
+          if (!state.serverBacked) { openSettingsModal(); return; }
+          if (state.account) openSettingsModal();
+          else window.location.href = '/login.html';
+        });
+        els.logoutBtn.addEventListener('click', () => { if (!els.logoutBtn.disabled) logout(); });
 
         /* Búsqueda */
         els.searchInput.addEventListener('input', onSearchInput);
@@ -1723,6 +1839,7 @@
 
         setupMap();
         updateMarkerCount(); updateEmptyState(); updateCooldownUI(); updateSearchClear();
+        updateAccountButton();
         wireEvents();
 
         locate().then((pos) => {
