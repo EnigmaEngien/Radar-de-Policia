@@ -597,6 +597,61 @@ test('admin can suspend users and wipe map data, with proper guards', async () =
   });
 });
 
+test('protects the default admin and lets users change their own username and password', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const adminCookie = await helpers.login();
+    const me = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: adminCookie } })).json();
+    assert.equal(me.user.defaultAdmin, true);
+
+    assert.equal((await fetch(`${baseUrl}/api/users/${me.user.id}/suspend`, {
+      method: 'PUT', headers: helpers.jsonHeaders(adminCookie), body: JSON.stringify({ suspended: true }),
+    })).status, 409);
+    assert.equal((await fetch(`${baseUrl}/api/users/${me.user.id}/role`, {
+      method: 'PUT', headers: helpers.jsonHeaders(adminCookie), body: JSON.stringify({ role: 'user' }),
+    })).status, 409);
+    assert.equal((await fetch(`${baseUrl}/api/users/${me.user.id}`, {
+      method: 'DELETE', headers: { cookie: adminCookie },
+    })).status, 409);
+
+    await fetch(`${baseUrl}/api/users`, {
+      method: 'POST', headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1', role: 'user' }),
+    });
+    const aliceCookie = await helpers.login('alice', 'alice-password-1');
+    const aliceMe = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: aliceCookie } })).json();
+    assert.equal(aliceMe.user.defaultAdmin, false);
+
+    assert.equal((await fetch(`${baseUrl}/api/auth/profile`, { method: 'PUT' })).status, 401);
+
+    const taken = await fetch(`${baseUrl}/api/auth/profile`, {
+      method: 'PUT', headers: helpers.jsonHeaders(aliceCookie), body: JSON.stringify({ username: 'admin' }),
+    });
+    assert.equal(taken.status, 409);
+
+    const updated = await fetch(`${baseUrl}/api/auth/profile`, {
+      method: 'PUT',
+      headers: helpers.jsonHeaders(aliceCookie),
+      body: JSON.stringify({ username: 'alice2', password: 'alice-new-password-1' }),
+    });
+    assert.equal(updated.status, 200);
+    const updatedUser = (await updated.json()).user;
+    assert.equal(updatedUser.username, 'alice2');
+    assert.equal(updatedUser.id, aliceMe.user.id);
+
+    const usersFile = path.join(path.dirname(dataFile), 'users.json');
+    const stored = JSON.parse(fs.readFileSync(usersFile, 'utf8')).users;
+    assert.equal(stored.find((user) => user.id === aliceMe.user.id).username, 'alice2');
+
+    assert.equal((await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1' }),
+    })).status, 401);
+    const newCookie = await helpers.login('alice2', 'alice-new-password-1');
+    assert.ok(newCookie);
+    assert.equal((await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: newCookie } })).status, 200);
+  });
+});
+
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
   await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
     assert.equal((await fetch(`${baseUrl}/api/auth/me`)).status, 401);

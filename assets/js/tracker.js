@@ -200,7 +200,7 @@
           els.accountBtn.setAttribute('aria-label', 'Cuenta de ' + state.account.username);
         } else {
           els.accountBtn.classList.remove('account-avatar');
-          els.accountBtnLabel.textContent = '🔑';
+          els.accountBtnLabel.textContent = 'login';
           els.accountBtn.title = 'Entrar / crear cuenta';
           els.accountBtn.setAttribute('aria-label', 'Entrar');
         }
@@ -237,26 +237,26 @@
       }
 
       const SETTINGS_SECTIONS = [
-        { id: 'usuarios', label: '👥 Usuarios' },
-        { id: 'datos', label: '🗺️ Datos' },
-        { id: 'general', label: '⚙️ General' },
+        { id: 'general', label: 'General' },
+        { id: 'usuarios', label: 'Usuarios' },
+        { id: 'datos', label: 'Datos' },
       ];
-      let settingsSection = 'usuarios';
+      let settingsSection = 'general';
 
       function renderSettingsBody() {
         const body = els.settingsBody;
         if (!body) return;
         if (!state.serverBacked) {
-          body.innerHTML = '<p class="settings-hint">Las cuentas solo están disponibles al usar el servidor de pruebas. Al abrir el archivo directamente, los marcadores se guardan solo en este navegador.</p>';
+          body.innerHTML = '<div class="settings-content"><p class="settings-hint">Las cuentas solo están disponibles al usar el servidor de pruebas. Al abrir el archivo directamente, los marcadores se guardan solo en este navegador.</p></div>';
           return;
         }
         if (!state.account) {
           body.innerHTML =
-            '<section class="settings-section">' +
+            '<div class="settings-content"><section class="settings-section">' +
             '<h3>Cuenta</h3>' +
             '<p class="settings-hint">No has iniciado sesión. Usa la página de acceso para entrar o crear una cuenta.</p>' +
-            '<button id="settings-go-login" type="button" class="settings-btn">🔑 Ir a entrar / crear cuenta</button>' +
-            '</section>';
+            '<button id="settings-go-login" type="button" class="settings-btn">Ir a entrar / crear cuenta</button>' +
+            '</section></div>';
           body.querySelector('#settings-go-login').addEventListener('click', () => { window.location.href = '/login.html'; });
           return;
         }
@@ -300,13 +300,41 @@
           '<div class="settings-account-row">' +
           '<div class="settings-user-meta"><div class="settings-user-name">👤 ' + escapeHtml(account.username) + '</div>' +
           '<span class="settings-role-badge' + (account.role === 'admin' ? ' settings-role-badge--admin' : '') + '">' + (account.role === 'admin' ? 'Administrador' : 'Usuario') + '</span></div>' +
-          '<button id="settings-logout-btn" type="button" class="settings-btn settings-btn-danger" style="width:auto">🚪 Salir</button>' +
+          '<button id="settings-logout-btn" type="button" class="settings-btn settings-btn-danger" style="width:auto"><img src="assets/icons/logout.svg" alt="" class="settings-inline-icon" /> Salir</button>' +
           '</div></section>' +
+          '<section class="settings-section">' +
+          '<h3>Mi cuenta</h3>' +
+          '<form id="settings-profile-form">' +
+          '<input id="settings-profile-username" class="settings-input" type="text" placeholder="Nombre de usuario" required minlength="3" maxlength="32" />' +
+          '<input id="settings-profile-password" class="settings-input" type="password" placeholder="Nueva contraseña (mín. 8 caracteres, en blanco para no cambiar)" minlength="8" />' +
+          '<button type="submit" class="settings-btn">Guardar cambios</button>' +
+          '</form></section>' +
           '<section class="settings-section">' +
           '<h3>Servidor</h3>' +
           '<div id="settings-server-info" class="settings-hint">Comprobando…</div>' +
           '</section>';
         content.querySelector('#settings-logout-btn').addEventListener('click', logout);
+        const profileForm = content.querySelector('#settings-profile-form');
+        profileForm.querySelector('#settings-profile-username').value = account.username;
+        profileForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const username = profileForm.querySelector('#settings-profile-username').value.trim();
+          const password = profileForm.querySelector('#settings-profile-password').value;
+          try {
+            const data = await requestServer('/api/auth/profile', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username, ...(password ? { password } : {}) }),
+            });
+            setAccount(data.user);
+            showToast('success', '✅ Cuenta actualizada');
+            profileForm.querySelector('#settings-profile-password').value = '';
+          } catch (error) {
+            if (error.status === 409) showToast('warning', '⚠️ Ese usuario ya existe');
+            else if (error.status === 400) showToast('error', '❌ Revisa el usuario (3–32 caracteres) y la contraseña (mín. 8)');
+            else showToast('error', '❌ No se pudo actualizar la cuenta');
+          }
+        });
         requestServer('/api/health')
           .then(() => requestServer('/api/markers'))
           .then((snapshot) => {
@@ -326,13 +354,25 @@
         content.innerHTML =
           '<section class="settings-section">' +
           '<h3>Usuarios</h3>' +
-          '<div id="settings-user-list" class="settings-user-list"></div>' +
+          '<button id="settings-add-user-btn" type="button" class="settings-btn settings-add-user-btn">+ Agregar usuario</button>' +
+          '<div id="settings-create-user-collapse" class="settings-collapsible hidden">' +
           '<form id="settings-create-user-form">' +
           '<input id="settings-new-username" class="settings-input" type="text" placeholder="Nuevo usuario" required minlength="3" maxlength="32" />' +
           '<input id="settings-new-password" class="settings-input" type="password" placeholder="Contraseña (mín. 8 caracteres)" required minlength="8" />' +
           '<select id="settings-new-role" class="settings-input"><option value="user">Usuario</option><option value="admin">Administrador</option></select>' +
           '<button type="submit" class="settings-btn">Crear usuario</button>' +
-          '</form></section>';
+          '</form></div>' +
+          '<div id="settings-user-list" class="settings-user-list"></div>' +
+          '</section>';
+        const addBtn = content.querySelector('#settings-add-user-btn');
+        const collapse = content.querySelector('#settings-create-user-collapse');
+        addBtn.addEventListener('click', () => {
+          const opening = collapse.classList.contains('hidden');
+          collapse.classList.toggle('hidden', !opening);
+          collapse.classList.toggle('is-open', opening);
+          addBtn.textContent = opening ? '– Cerrar' : '+ Agregar usuario';
+          if (opening) content.querySelector('#settings-new-username').focus();
+        });
         loadSettingsUsers();
         content.querySelector('#settings-create-user-form').addEventListener('submit', async (e) => {
           e.preventDefault();
@@ -346,8 +386,11 @@
               body: JSON.stringify({ username, password, role }),
             });
             showToast('success', '✅ Usuario creado');
-            e.target.reset();
-            loadSettingsUsers();
+              e.target.reset();
+              collapse.classList.add('hidden');
+              collapse.classList.remove('is-open');
+              addBtn.textContent = '+ Agregar usuario';
+              loadSettingsUsers();
           } catch (error) {
             if (error.status === 409) showToast('warning', '⚠️ Ese usuario ya existe');
             else showToast('error', '❌ No se pudo crear el usuario');
@@ -416,6 +459,12 @@
           const name = document.createElement('div');
           name.className = 'settings-user-name';
           name.textContent = user.username;
+          if (user.defaultAdmin) {
+            const defaultBadge = document.createElement('span');
+            defaultBadge.className = 'settings-role-badge settings-role-badge--admin';
+            defaultBadge.textContent = 'Admin predeterminado';
+            name.appendChild(defaultBadge);
+          }
           if (user.suspended) {
             const suspendedBadge = document.createElement('span');
             suspendedBadge.className = 'settings-suspended-badge';
@@ -449,7 +498,8 @@
           const roleBtn = document.createElement('button');
           roleBtn.type = 'button';
           roleBtn.textContent = user.role === 'admin' ? 'Quitar admin' : 'Hacer admin';
-          roleBtn.disabled = isSelf;
+          roleBtn.disabled = isSelf || user.defaultAdmin;
+          roleBtn.style.display = user.defaultAdmin ? 'none' : '';
           roleBtn.addEventListener('click', async () => {
             const role = user.role === 'admin' ? 'user' : 'admin';
             try {
@@ -468,6 +518,7 @@
           suspendBtn.type = 'button';
           suspendBtn.textContent = user.suspended ? '✅ Reactivar' : '⛔ Suspender';
           suspendBtn.disabled = isSelf && !user.suspended;
+          suspendBtn.style.display = user.defaultAdmin ? 'none' : '';
           suspendBtn.title = user.suspended ? 'Reactivar cuenta' : 'Suspender cuenta (cierra su sesión)';
           suspendBtn.addEventListener('click', async () => {
             try {
@@ -487,6 +538,7 @@
           deleteBtn.textContent = '🗑️';
           deleteBtn.className = 'settings-btn-danger';
           deleteBtn.disabled = isSelf;
+          deleteBtn.style.display = user.defaultAdmin ? 'none' : '';
           deleteBtn.title = 'Eliminar usuario y sus marcadores';
           deleteBtn.addEventListener('click', async () => {
             if (!window.confirm('¿Eliminar al usuario ' + user.username + '? También se quitarán sus marcadores y cámaras.')) return;

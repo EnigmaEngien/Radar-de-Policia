@@ -31,6 +31,7 @@ const STATIC_FILES = new Map([
   ['/assets/js/tracker.js', 'assets/js/tracker.js'],
   ['/assets/icons/camera-marker.svg', 'assets/icons/camera-marker.svg'],
   ['/assets/icons/police-head.svg', 'assets/icons/police-head.svg'],
+  ['/assets/icons/logout.svg', 'assets/icons/logout.svg'],
 ]);
 
 class HttpError extends Error {
@@ -111,11 +112,19 @@ function isValidUser(user) {
     typeof user.salt === 'string' && /^[0-9a-f]{32}$/.test(user.salt) &&
     typeof user.hash === 'string' && /^[0-9a-f]{128}$/.test(user.hash) &&
     Number.isFinite(user.createdAt) &&
-    (user.suspended === undefined || typeof user.suspended === 'boolean');
+    (user.suspended === undefined || typeof user.suspended === 'boolean') &&
+    (user.defaultAdmin === undefined || typeof user.defaultAdmin === 'boolean');
 }
 
 function publicUser(user) {
-  return { id: user.id, username: user.username, role: user.role, createdAt: user.createdAt, suspended: Boolean(user.suspended) };
+  return {
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    createdAt: user.createdAt,
+    suspended: Boolean(user.suspended),
+    defaultAdmin: Boolean(user.defaultAdmin),
+  };
 }
 
 function hashPassword(password, salt) {
@@ -385,7 +394,7 @@ function createServer(options = {}) {
     if (adminCredentials) {
       const username = validateUsername(adminCredentials.username);
       const password = validatePassword(adminCredentials.password);
-      users.push(createUserRecord(username, password, 'admin', now()));
+      users.push({ ...createUserRecord(username, password, 'admin', now()), defaultAdmin: true });
       userQueue = userQueue
         .then(() => persistUsers())
         .then(() => console.log(`Cuenta de administrador "${username}" creada en ${usersFile}.`))
@@ -508,6 +517,31 @@ function createServer(options = {}) {
         return;
       }
 
+      if (requestUrl.pathname === '/api/auth/profile' && request.method === 'PUT') {
+        const sessionUser = requireSession(request);
+        const body = await readJsonBody(request);
+        const result = await withUserStore(async () => {
+          const user = users.find((item) => item.id === sessionUser.id);
+          if (!user) throw new HttpError(401, 'unauthorized');
+          if (body.username !== undefined) {
+            const username = validateUsername(typeof body.username === 'string' ? body.username.trim() : '');
+            if (users.some((item) => item.id !== user.id && item.username.toLowerCase() === username.toLowerCase())) {
+              throw new HttpError(409, 'username_exists');
+            }
+            user.username = username;
+          }
+          if (body.password !== undefined) {
+            const password = validatePassword(body.password);
+            user.salt = crypto.randomBytes(16).toString('hex');
+            user.hash = hashPassword(password, user.salt);
+          }
+          await persistUsers();
+          return publicUser(user);
+        });
+        sendJson(response, 200, { user: result });
+        return;
+      }
+
       if (requestUrl.pathname === '/api/users' && request.method === 'GET') {
         requireAdmin(request);
         sendJson(response, 200, { users: users.map(publicUser) });
@@ -547,9 +581,10 @@ function createServer(options = {}) {
             const password = validatePassword(body.password);
             user.salt = crypto.randomBytes(16).toString('hex');
             user.hash = hashPassword(password, user.salt);
-          } else if (action === 'suspend') {
+          } else           if (action === 'suspend') {
             const suspended = body.suspended;
             if (typeof suspended !== 'boolean') throw new HttpError(400, 'invalid_suspended');
+            if (user.defaultAdmin && suspended) throw new HttpError(409, 'default_admin');
             if (user.id === requester.id && suspended) throw new HttpError(409, 'cannot_suspend_self');
             if (user.role === 'admin' && suspended &&
                 users.filter((item) => item.role === 'admin' && !item.suspended).length <= 1) {
@@ -562,6 +597,7 @@ function createServer(options = {}) {
           } else {
             const role = body.role;
             if (!USER_ROLES.has(role)) throw new HttpError(400, 'invalid_role');
+            if (user.defaultAdmin && role !== 'admin') throw new HttpError(409, 'default_admin');
             if (user.id === requester.id) throw new HttpError(409, 'cannot_change_own_role');
             if (user.role === 'admin' && role !== 'admin' &&
                 users.filter((item) => item.role === 'admin' && !item.suspended).length <= 1) {
@@ -583,6 +619,7 @@ function createServer(options = {}) {
         const result = await withUserStore(async () => {
           const user = users.find((item) => item.id === id);
           if (!user) throw new HttpError(404, 'user_not_found');
+          if (user.defaultAdmin) throw new HttpError(409, 'default_admin');
           if (user.id === requester.id) throw new HttpError(409, 'cannot_delete_self');
           if (user.role === 'admin' && users.filter((item) => item.role === 'admin' && !item.suspended).length <= 1) {
             throw new HttpError(409, 'last_admin');
@@ -874,7 +911,24 @@ function printAccessUrls(port) {
   }
 }
 
+function loadEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return;
+  for (const line of fs.readFileSync(filePath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const index = trimmed.indexOf('=');
+    if (index === -1) continue;
+    const key = trimmed.slice(0, index).trim();
+    let value = trimmed.slice(index + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    if (key && process.env[key] === undefined) process.env[key] = value;
+  }
+}
+
 if (require.main === module) {
+  loadEnvFile(path.join(__dirname, '.env'));
   const port = Number(process.env.PORT || 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('PORT debe ser un número entero entre 1 y 65535.');
