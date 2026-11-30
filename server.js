@@ -23,6 +23,41 @@ const MAX_PASSWORD_LENGTH = 128;
 const USER_ROLES = new Set(['admin', 'user']);
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const API_RATE_MAX = 120;
+const API_RATE_WINDOW_MS = 60 * 1000;
+const REGISTER_RATE_MAX = 5;
+const REGISTER_RATE_WINDOW_MS = 10 * 60 * 1000;
+const MAX_CONNECTIONS = 500;
+const CSP_POLICY = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://photon.komoot.io https://tiles.openfreemap.org; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+let trustProxyEnabled = false;
+
+function isSecureRequest(request) {
+  if (request.socket && request.socket.encrypted) return true;
+  return trustProxyEnabled && request.headers['x-forwarded-proto'] === 'https';
+}
+
+function getClientIp(request) {
+  if (trustProxyEnabled) {
+    const forwarded = request.headers['x-forwarded-for'];
+    if (forwarded) return String(forwarded).split(',')[0].trim();
+  }
+  return request.socket.remoteAddress || '';
+}
+
+function securityHeaders(request) {
+  const headers = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
+    'Content-Security-Policy': CSP_POLICY,
+  };
+  if (isSecureRequest(request)) {
+    headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  }
+  return headers;
+}
 const STATIC_FILES = new Map([
   ['/', 'tracker.html'],
   ['/tracker.html', 'tracker.html'],
@@ -34,6 +69,8 @@ const STATIC_FILES = new Map([
   ['/assets/icons/logout.svg', 'assets/icons/logout.svg'],
   ['/assets/icons/pin.svg', 'assets/icons/pin.svg'],
   ['/assets/icons/gps.svg', 'assets/icons/gps.svg'],
+  ['/assets/icons/sun.svg', 'assets/icons/sun.svg'],
+  ['/assets/icons/moon.svg', 'assets/icons/moon.svg'],
 ]);
 
 class HttpError extends Error {
@@ -266,7 +303,37 @@ function createServer(options = {}) {
   const fetchExternal = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
   const dataFile = options.dataFile || path.join(__dirname, 'data', 'markers.json');
   const usersFile = options.usersFile || path.join(path.dirname(dataFile), 'users.json');
-  fs.mkdirSync(path.dirname(dataFile), { recursive: true });
+  trustProxyEnabled = options.trustProxy !== undefined
+    ? Boolean(options.trustProxy)
+    : process.env.RADAR_TRUST_PROXY === '1';
+  try { fs.mkdirSync(path.dirname(dataFile), { recursive: true, mode: 0o700 }); } catch { fs.mkdirSync(path.dirname(dataFile), { recursive: true }); }
+  const allowRegistration = options.allowRegistration !== undefined
+    ? Boolean(options.allowRegistration)
+    : (process.env.RADAR_ALLOW_REGISTRATION || 'true') !== 'false';
+  const apiRateMax = options.apiRateMax || API_RATE_MAX;
+  const registerRateMax = options.registerRateMax || REGISTER_RATE_MAX;
+  const auditFile = options.auditLog === false ? null : path.join(path.dirname(dataFile), 'audit.log');
+
+  function auditLog(action, actor, details = {}) {
+    if (!auditFile) return;
+    const line = JSON.stringify({ at: new Date().toISOString(), action, actor, ...details }) + '\n';
+    fs.promises.appendFile(auditFile, line).catch(() => {});
+  }
+
+  const rateBuckets = new Map();
+  function checkRateLimit(key, prefix, max, windowMs) {
+    const bucketKey = `${prefix}|${key}`;
+    const currentTime = now();
+    const entry = rateBuckets.get(bucketKey);
+    if (entry && entry.resetAt > currentTime && entry.count >= max) {
+      throw new HttpError(429, 'rate_limited');
+    }
+    if (!entry || entry.resetAt <= currentTime) {
+      rateBuckets.set(bucketKey, { count: 1, resetAt: currentTime + windowMs });
+    } else {
+      entry.count += 1;
+    }
+  }
   if (!options.dataFile && !fs.existsSync(dataFile)) {
     const legacyDataFile = path.join(
       process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
@@ -309,6 +376,7 @@ function createServer(options = {}) {
     const temporaryFile = `${usersFile}.${process.pid}.tmp`;
     await fs.promises.writeFile(temporaryFile, JSON.stringify({ users }, null, 2), 'utf8');
     await fs.promises.rename(temporaryFile, usersFile);
+    fs.promises.chmod(usersFile, 0o600).catch(() => {});
   }
 
   let userQueue = Promise.resolve();
@@ -358,12 +426,12 @@ function createServer(options = {}) {
     return user;
   }
 
-  function sessionCookieHeader(token) {
-    return `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`;
+  function sessionCookieHeader(token, secure) {
+    return `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure ? '; Secure' : ''}`;
   }
 
-  function clearedSessionCookieHeader() {
-    return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`;
+  function clearedSessionCookieHeader(secure) {
+    return `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure ? '; Secure' : ''}`;
   }
 
   function checkLoginAttempts(request, username) {
@@ -457,8 +525,14 @@ function createServer(options = {}) {
   }
 
   const server = http.createServer(async (request, response) => {
+    for (const [key, value] of Object.entries(securityHeaders(request))) response.setHeader(key, value);
     try {
       const requestUrl = new URL(request.url, 'http://localhost');
+      const clientIp = getClientIp(request);
+
+      if (request.method !== 'GET' && requestUrl.pathname.startsWith('/api/')) {
+        checkRateLimit(clientIp, 'api', apiRateMax, API_RATE_WINDOW_MS);
+      }
 
       if (requestUrl.pathname === '/api/health' && request.method === 'GET') {
         sendJson(response, 200, { ok: true });
@@ -472,14 +546,20 @@ function createServer(options = {}) {
         if (!username || !password) throw new HttpError(400, 'invalid_credentials');
         checkLoginAttempts(request, username);
         const user = users.find((item) => item.username.toLowerCase() === username.toLowerCase());
-        if (!user || user.suspended || !verifyPassword(password, user)) throw new HttpError(401, 'invalid_credentials');
+        if (!user || user.suspended || !verifyPassword(password, user)) {
+          auditLog('login_failed', username, { ip: clientIp });
+          throw new HttpError(401, 'invalid_credentials');
+        }
         clearLoginAttempts(request, username);
+        auditLog('login', user.username, { ip: clientIp });
         const token = createSession(user.id);
-        sendJson(response, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookieHeader(token) });
+        sendJson(response, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookieHeader(token, isSecureRequest(request)) });
         return;
       }
 
       if (requestUrl.pathname === '/api/auth/register' && request.method === 'POST') {
+        if (!allowRegistration) throw new HttpError(403, 'registration_disabled');
+        checkRateLimit(clientIp, 'register', registerRateMax, REGISTER_RATE_WINDOW_MS);
         const body = await readJsonBody(request);
         const username = typeof body.username === 'string' ? body.username.trim() : '';
         const password = typeof body.password === 'string' ? body.password : '';
@@ -497,15 +577,16 @@ function createServer(options = {}) {
           return record;
         });
         clearLoginAttempts(request, username);
+        auditLog('register', user.username, { ip: clientIp });
         const token = createSession(user.id);
-        sendJson(response, 201, { user: publicUser(user) }, { 'Set-Cookie': sessionCookieHeader(token) });
+        sendJson(response, 201, { user: publicUser(user) }, { 'Set-Cookie': sessionCookieHeader(token, isSecureRequest(request)) });
         return;
       }
 
       if (requestUrl.pathname === '/api/auth/logout' && request.method === 'POST') {
         const token = parseCookies(request)[SESSION_COOKIE];
         if (token) sessions.delete(token);
-        sendJson(response, 200, { ok: true }, { 'Set-Cookie': clearedSessionCookieHeader() });
+        sendJson(response, 200, { ok: true }, { 'Set-Cookie': clearedSessionCookieHeader(isSecureRequest(request)) });
         return;
       }
 
@@ -563,6 +644,7 @@ function createServer(options = {}) {
           await persistUsers();
           return publicUser(user);
         });
+        auditLog('user_create', requireAdmin(request).username, { target: created.username, role: created.role });
         sendJson(response, 201, { user: created });
         return;
       }
@@ -607,6 +689,7 @@ function createServer(options = {}) {
           await persistUsers();
           return publicUser(user);
         });
+        auditLog(`user_${action}`, requester.username, { target: result.username });
         sendJson(response, 200, { user: result });
         return;
       }
@@ -636,9 +719,10 @@ function createServer(options = {}) {
           users = users.filter((item) => item.id !== id);
           sessions.forEach((session, token) => { if (session.userId === id) sessions.delete(token); });
           await persistUsers();
-          return { users: users.map(publicUser), snapshot: getSnapshot() };
+          return publicUser(user);
         });
-        sendJson(response, 200, result);
+        auditLog('user_delete', requester.username, { target: result.username });
+        sendJson(response, 200, { user: result });
         return;
       }
 
@@ -818,37 +902,40 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/admin/markers' && request.method === 'DELETE') {
-        requireAdmin(request);
+        const admin = requireAdmin(request);
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
           markers = [];
           await persistState(markers, heatmap, cameras);
           return getSnapshot();
         });
+        auditLog('wipe_markers', admin.username);
         sendJson(response, 200, snapshot);
         return;
       }
 
       if (requestUrl.pathname === '/api/admin/cameras' && request.method === 'DELETE') {
-        requireAdmin(request);
+        const admin = requireAdmin(request);
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
           cameras = [];
           await persistState(markers, heatmap, cameras);
           return getSnapshot();
         });
+        auditLog('wipe_cameras', admin.username);
         sendJson(response, 200, snapshot);
         return;
       }
 
       if (requestUrl.pathname === '/api/admin/heatmap' && request.method === 'DELETE') {
-        requireAdmin(request);
+        const admin = requireAdmin(request);
         const snapshot = await withMarkerStore(async () => {
           await normalizeStore();
           heatmap = [];
           await persistState(markers, heatmap, cameras);
           return getSnapshot();
         });
+        auditLog('wipe_heatmap', admin.username);
         sendJson(response, 200, snapshot);
         return;
       }
@@ -894,6 +981,19 @@ function createServer(options = {}) {
     }
   });
 
+  server.requestTimeout = 15000;
+  server.headersTimeout = 10000;
+  server.keepAliveTimeout = 5000;
+  let connections = 0;
+  server.on('connection', (socket) => {
+    connections += 1;
+    if (connections > MAX_CONNECTIONS) {
+      socket.destroy();
+      return;
+    }
+    socket.on('close', () => { connections -= 1; });
+  });
+
   return server;
 }
 
@@ -936,10 +1036,13 @@ if (require.main === module) {
     console.error('Falló el servidor:', error);
     process.exitCode = 1;
   });
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`El servidor de pruebas Radar Policial está escuchando en el puerto ${port}.`);
-    printAccessUrls(port);
-    console.log('Solo para la red interna. No expongas este servidor a Internet.');
+  const host = process.env.HOST || '127.0.0.1';
+  server.listen(port, host, () => {
+    console.log(`Radar Policial está escuchando en http://${host}:${port}/`);
+    if (host === '0.0.0.0' || host === '::') printAccessUrls(port);
+    if (host === '127.0.0.1' || host === 'localhost') {
+      console.log('Escuchando solo en localhost. Para exponerlo públicamente, ponlo detrás de un proxy inverso con HTTPS (HOST=0.0.0.0, RADAR_TRUST_PROXY=1).');
+    }
   });
 }
 

@@ -651,6 +651,64 @@ test('protects the default admin and lets users change their own username and pa
   });
 });
 
+test('sends security headers on every response', async () => {
+  await withServer(async (baseUrl) => {
+    for (const path of ['/api/health', '/login.html', '/assets/icons/pin.svg']) {
+      const response = await fetch(`${baseUrl}${path}`);
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(response.headers.get('x-frame-options'), 'DENY');
+      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      assert.match(response.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+      assert.ok(response.headers.get('permissions-policy'));
+    }
+  });
+});
+
+test('marks the session cookie Secure behind a trusted proxy over HTTPS', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({ username: 'admin', password: 'admin-password-1' }),
+    });
+    assert.match(login.headers.get('set-cookie') || '', /Secure/);
+    assert.match(login.headers.get('strict-transport-security') || '', /max-age=/);
+
+    const plain = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'admin-password-1' }),
+    });
+    assert.doesNotMatch(plain.headers.get('set-cookie') || '', /Secure/);
+  }, { trustProxy: true });
+});
+
+test('rate limits mutating API calls per IP', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const cookie = await helpers.login();
+    let lastStatus = 0;
+    for (let i = 0; i < 5; i += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+      lastStatus = response.status;
+    }
+    assert.equal(lastStatus, 429);
+    const health = await fetch(`${baseUrl}/api/health`);
+    assert.equal(health.status, 200);
+  }, { apiRateMax: 3 });
+});
+
+test('registration can be disabled via option/env', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'nuevo', password: 'nuevo-password-1' }),
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).error, 'registration_disabled');
+  }, { allowRegistration: false });
+});
+
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
   await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
     assert.equal((await fetch(`${baseUrl}/api/auth/me`)).status, 401);
@@ -799,9 +857,10 @@ test('admin manages users and ownership rules protect markers', async () => {
     });
     const deleted = await fetch(`${baseUrl}/api/users/${alice.id}`, { method: 'DELETE', headers: { cookie: adminCookie } });
     assert.equal(deleted.status, 200);
-    const deletedData = await deleted.json();
-    assert.equal(deletedData.users.some((user) => user.id === alice.id), false);
-    assert.equal(deletedData.snapshot.markers.some((m) => m.id === 'cascade-marker'), false);
+    const usersAfterDelete = await (await fetch(`${baseUrl}/api/users`, { headers: { cookie: adminCookie } })).json();
+    assert.equal(usersAfterDelete.users.some((user) => user.id === alice.id), false);
+    const snapshotAfterDelete = await (await fetch(`${baseUrl}/api/markers`)).json();
+    assert.equal(snapshotAfterDelete.markers.some((m) => m.id === 'cascade-marker'), false);
 
     const lastAdmin = await fetch(`${baseUrl}/api/users/${(await (await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: adminCookie } })).json()).user.id}`, { method: 'DELETE', headers: { cookie: adminCookie } });
     assert.equal(lastAdmin.status, 409);

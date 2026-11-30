@@ -691,7 +691,14 @@
         document.documentElement.classList.toggle('dark', theme === 'dark');
         document.documentElement.style.colorScheme = theme;
         try { localStorage.setItem(K.theme, theme); } catch (_) {}
-        if (els.themeIcon) els.themeIcon.textContent = theme === 'dark' ? '☀️' : '🌙';
+        if (els.themeIcon) {
+          const sun = els.themeIcon.querySelector('#theme-icon-sun');
+          const moon = els.themeIcon.querySelector('#theme-icon-moon');
+          if (sun && moon) {
+            sun.classList.toggle('hidden', theme !== 'dark');
+            moon.classList.toggle('hidden', theme === 'dark');
+          }
+        }
         if (map && tileLayer) {
           map.removeLayer(tileLayer);
           tileLayer = createMapStyleLayer(theme);
@@ -1881,7 +1888,14 @@
 
         document.documentElement.classList.toggle('dark', state.theme === 'dark');
         document.documentElement.style.colorScheme = state.theme;
-        els.themeIcon.textContent = state.theme === 'dark' ? '☀️' : '🌙';
+        if (els.themeIcon) {
+          const sun = els.themeIcon.querySelector('#theme-icon-sun');
+          const moon = els.themeIcon.querySelector('#theme-icon-moon');
+          if (sun && moon) {
+            sun.classList.toggle('hidden', state.theme !== 'dark');
+            moon.classList.toggle('hidden', state.theme === 'dark');
+          }
+        }
 
         let seen = false;
         try { seen = localStorage.getItem(K.onboarding) === '1'; } catch (_) {}
