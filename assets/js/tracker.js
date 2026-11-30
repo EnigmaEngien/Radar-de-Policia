@@ -165,7 +165,7 @@
         try {
           response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options, headers });
         } catch (cause) {
-          const error = new Error('No se puede acceder al servidor de pruebas');
+          const error = new Error('No se puede acceder al servidor');
           error.cause = cause;
           throw error;
         }
@@ -174,13 +174,13 @@
         try {
           data = await response.json();
         } catch (cause) {
-          const error = new Error('El servidor de pruebas devolvió una respuesta no válida');
+          const error = new Error('El servidor devolvió una respuesta no válida');
           error.cause = cause;
           throw error;
         }
         if (!response.ok) {
           if (response.status === 401 && state.serverBacked && state.account) setAccount(null);
-          const error = new Error(data.error || 'Falló la solicitud al servidor de pruebas');
+          const error = new Error(data.error || 'Falló la solicitud al servidor');
           error.status = response.status;
           error.code = data.error;
           error.details = data;
@@ -253,7 +253,7 @@
         const body = els.settingsBody;
         if (!body) return;
         if (!state.serverBacked) {
-          body.innerHTML = '<div class="settings-content"><p class="settings-hint">Las cuentas solo están disponibles al usar el servidor de pruebas. Al abrir el archivo directamente, los marcadores se guardan solo en este navegador.</p></div>';
+          body.innerHTML = '<div class="settings-content"><p class="settings-hint">Las cuentas solo están disponibles al usar el servidor. Al abrir el archivo directamente, los marcadores se guardan solo en este navegador.</p></div>';
           return;
         }
         if (!state.account) {
@@ -412,7 +412,7 @@
           .then((snapshot) => {
             const info = content.querySelector('#settings-server-info');
             if (!info) return;
-            info.textContent = 'Servidor de pruebas activo · ' + (snapshot.markers ? snapshot.markers.length : 0) + ' marcadores · ' +
+            info.textContent = 'Servidor activo · ' + (snapshot.markers ? snapshot.markers.length : 0) + ' marcadores · ' +
               (snapshot.cameras ? snapshot.cameras.length : 0) + ' cámaras · ' +
               (snapshot.heatmap ? snapshot.heatmap.length : 0) + ' puntos de calor';
           })
@@ -674,7 +674,7 @@
           Array.isArray(snapshot.heatmap) && Array.isArray(snapshot.cameras);
       }
       function applySharedSnapshot(snapshot) {
-        if (!isValidSharedSnapshot(snapshot)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+        if (!isValidSharedSnapshot(snapshot)) throw new Error('Datos del mapa no válidos del servidor');
         applySharedMarkers(snapshot.markers, snapshot.heatmap);
         applySharedCameraMarkers(snapshot.cameras);
       }
@@ -685,16 +685,16 @@
         markerRefreshPending = true;
         try {
           const response = await requestServer('/api/markers');
-          if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+          if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
           const wasOffline = !state.serverOnline;
           state.serverOnline = true;
           applySharedSnapshot(response);
           updateCooldownUI();
-          if (wasOffline && notify) showToast('success', '✅ Se restableció la conexión con el servidor de pruebas');
+          if (wasOffline && notify) showToast('success', '✅ Se restableció la conexión con el servidor');
         } catch (error) {
           if (state.serverOnline) {
-            console.error('Falló la sincronización con el servidor de pruebas:', error);
-            showToast('error', '❌ Se perdió la conexión con el servidor de pruebas');
+            console.error('Falló la sincronización con el servidor:', error);
+            showToast('error', '❌ Se perdió la conexión con el servidor');
           }
           state.serverOnline = false;
           updateCooldownUI();
@@ -1016,7 +1016,7 @@
       async function placeMarker(input) {
         if (!requireAccount()) return { ok: false, reason: 'unauthorized' };
         if (state.serverBacked && !state.serverOnline) {
-          showToast('error', '❌ Sin conexión con el servidor de pruebas. No se guardó el aviso.');
+          showToast('error', '❌ Sin conexión con el servidor. No se guardó el aviso.');
           return { ok: false, reason: 'server-offline' };
         }
         if (state.submittingMarker) return { ok: false, reason: 'submitting' };
@@ -1052,7 +1052,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(marker),
             });
-            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
             state.serverOnline = true;
             applySharedSnapshot(response);
             if (response.replacedOldest) showToast('info', 'ℹ️ Se quitó tu marcador más antiguo (máximo: 10 activos)');
@@ -1067,7 +1067,7 @@
               return { ok: false, reason: 'duplicate' };
             }
             if (error.status) {
-              showToast('error', '❌ El servidor de pruebas rechazó el aviso');
+              showToast('error', '❌ El servidor rechazó el aviso');
               return { ok: false, reason: 'server-rejected' };
             }
             console.error('No se pudo sincronizar el aviso:', error);
@@ -1092,7 +1092,7 @@
       async function placeCamera(latlng) {
         if (!requireAccount()) return;
         if (state.serverBacked && !state.serverOnline) {
-          showToast('error', '❌ Sin conexión con el servidor de pruebas. No se guardó la cámara.');
+          showToast('error', '❌ Sin conexión con el servidor. No se guardó la cámara.');
           return;
         }
         if (state.submittingCamera) return;
@@ -1112,7 +1112,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(camera),
             });
-            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
             state.serverOnline = true;
             applySharedSnapshot(response);
             showToast('success', '✅ Cámara agregada');
@@ -1121,7 +1121,7 @@
             if (error.status === 409) {
               showToast('warning', 'Ya existe una cámara con este identificador');
             } else if (error.status) {
-              showToast('error', '❌ El servidor de pruebas rechazó la cámara');
+              showToast('error', '❌ El servidor rechazó la cámara');
             } else {
               console.error('No se pudo sincronizar la cámara:', error);
               state.serverOnline = false;
@@ -1160,7 +1160,7 @@
         if (state.serverBacked) {
           try {
             const response = await requestServer('/api/markers/' + encodeURIComponent(id), { method: 'DELETE' });
-            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
             state.serverOnline = true;
             applySharedSnapshot(response);
             updateCooldownUI();
@@ -1193,7 +1193,7 @@
         if (state.serverBacked) {
           try {
             const response = await requestServer('/api/cameras/' + encodeURIComponent(id), { method: 'DELETE' });
-            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
             state.serverOnline = true;
             applySharedSnapshot(response);
             updateCooldownUI();
@@ -1229,7 +1229,7 @@
           return;
         }
         if (state.serverBacked && !state.serverOnline) {
-          showToast('error', '❌ Sin conexión con el servidor de pruebas. No se guardó el comentario.');
+          showToast('error', '❌ Sin conexión con el servidor. No se guardó el comentario.');
           return;
         }
         if (button) button.disabled = true;
@@ -1240,7 +1240,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ text }),
             });
-            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
             state.serverOnline = true;
             applySharedSnapshot(response);
           } else {
@@ -1296,7 +1296,7 @@
         }
         if (section.dataset.saving === 'true') return;
         if (state.serverBacked && !state.serverOnline) {
-          showToast('error', '❌ Sin conexión con el servidor de pruebas. No se guardó el vehículo.');
+          showToast('error', '❌ Sin conexión con el servidor. No se guardó el vehículo.');
           return;
         }
         section.dataset.saving = 'true';
@@ -1308,7 +1308,7 @@
               headers: { 'Content-Type': 'application/json' },
                body: JSON.stringify({ vehicleType }),
             });
-            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
             state.serverOnline = true;
             applySharedSnapshot(response);
           } else {
@@ -1975,14 +1975,14 @@
           }
           try {
             const response = await requestServer('/api/markers');
-            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor de pruebas');
+            if (!isValidSharedSnapshot(response)) throw new Error('Datos del mapa no válidos del servidor');
             state.serverOnline = true;
             applySharedSnapshot(response);
           } catch (error) {
-            console.error('No se pudieron cargar los datos del servidor de pruebas:', error);
+            console.error('No se pudieron cargar los datos del servidor:', error);
             state.markers = [];
             state.cameraMarkers = [];
-            showToast('error', '❌ No se puede acceder al servidor de pruebas. Los avisos compartidos no están disponibles.');
+            showToast('error', '❌ No se puede acceder al servidor. Los avisos compartidos no están disponibles.');
           }
         } else {
           state.markers = loadMarkers();

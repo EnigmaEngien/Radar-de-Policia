@@ -3,7 +3,7 @@
 >Admin consol
 >maybe ready for https
 
-# Servidor de pruebas interno
+# Radar Policial — servidor
 
 El servidor permite acceder a la aplicación desde la red local y sincroniza los avisos entre los participantes. Los marcadores vencen después de dos horas. Los datos se guardan en `data/markers.json` dentro de esta carpeta del proyecto. Si existe el archivo anterior en `%LOCALAPPDATA%\PoliceRadarTest\markers.json`, se copia al proyecto al iniciar por primera vez; el archivo anterior se conserva.
 
@@ -38,4 +38,9 @@ En la ventana emergente de cada marcador se puede dejar un comentario de hasta 2
 
 Ejecuta las pruebas con `npm test`.
 
-**Solo para pruebas internas:** el servidor todavía no tiene autenticación ni cifrado HTTPS. No lo expongas a Internet ni redirijas puertos del router. Antes de publicarlo, se deben agregar como mínimo autenticación, HTTPS y medidas adicionales para prevenir abusos.
+## Cuentas y seguridad
+
+- Las cuentas viven en `data/users.json` (en `.gitignore`). La primera cuenta de administrador se crea desde las variables `RADAR_ADMIN_USERNAME` / `RADAR_ADMIN_PASSWORD` (ver `.env.example`; copia a `.env`).
+- Los usuarios pueden registrarse en `login.html` (desactiva con `RADAR_ALLOW_REGISTRATION=false`) o crearse desde el panel de administración («Configuración Avanzada»).
+- Las sesiones usan cookies `HttpOnly; SameSite=Lax` con token de servidor; los endpoints de escritura exigen token CSRF y tienen límite de tasa por IP.
+- Por defecto el servidor escucha solo en `127.0.0.1`. Para exponerlo públicamente, ponlo detrás de un proxy inverso con HTTPS: `HOST=0.0.0.0` y `RADAR_TRUST_PROXY=1` (activa cookies `Secure` y HSTS). Nunca lo expongas a Internet sin HTTPS.
