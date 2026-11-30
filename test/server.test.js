@@ -880,6 +880,35 @@ test('admin audit endpoint returns entries and supports download, others are blo
   });
 });
 
+test('users can delete their own account with cascade, default admin cannot', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const adminCookie = await helpers.login();
+    await fetch(`${baseUrl}/api/users`, {
+      method: 'POST', headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1', role: 'user' }),
+    });
+    const aliceCookie = await helpers.login('alice', 'alice-password-1');
+    await fetch(`${baseUrl}/api/markers`, {
+      method: 'POST', headers: helpers.jsonHeaders(aliceCookie), body: JSON.stringify(createMarker({ id: 'self-del-marker' })),
+    });
+
+    assert.equal((await fetch(`${baseUrl}/api/auth/account`, { method: 'DELETE', headers: helpers.jsonHeaders(adminCookie) })).status, 409);
+
+    const deleted = await fetch(`${baseUrl}/api/auth/account`, { method: 'DELETE', headers: helpers.jsonHeaders(aliceCookie) });
+    assert.equal(deleted.status, 200);
+    assert.match(deleted.headers.get('set-cookie') || '', /Max-Age=0/);
+    assert.equal((await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: aliceCookie } })).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1' }),
+    })).status, 401);
+    const snapshot = await (await fetch(`${baseUrl}/api/markers`)).json();
+    assert.equal(snapshot.markers.some((m) => m.id === 'self-del-marker'), false);
+    const users = await (await fetch(`${baseUrl}/api/users`, { headers: { cookie: adminCookie } })).json();
+    assert.equal(users.users.some((u) => u.username === 'alice'), false);
+  });
+});
+
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
   await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
     assert.equal((await fetch(`${baseUrl}/api/auth/me`)).status, 401);

@@ -244,8 +244,8 @@
       const SETTINGS_SECTIONS = [
         { id: 'general', label: 'General' },
         { id: 'usuarios', label: 'Usuarios' },
-        { id: 'datos', label: 'Datos' },
         { id: 'audit', label: 'Auditoría' },
+        { id: 'datos', label: 'Datos' },
       ];
       let settingsSection = 'general';
 
@@ -367,8 +367,25 @@
           '<section class="settings-section">' +
           '<h3>Servidor</h3>' +
           '<div id="settings-server-info" class="settings-hint">Comprobando…</div>' +
+          '</section>' +
+          '<section class="settings-section">' +
+          '<h3>Zona de peligro</h3>' +
+          '<div class="settings-danger-row"><p>Elimina tu cuenta y todos tus marcadores y cámaras. Esta acción no se puede deshacer.</p>' +
+          '<button id="settings-delete-account-btn" type="button" class="settings-btn settings-btn-danger settings-icon-btn"><img src="assets/icons/trash.svg" alt="" class="settings-inline-icon" /> Eliminar mi cuenta</button></div>' +
           '</section>';
         content.querySelector('#settings-logout-btn').addEventListener('click', logout);
+        content.querySelector('#settings-delete-account-btn').addEventListener('click', async () => {
+          if (!window.confirm('¿Seguro que quieres eliminar tu cuenta? Se quitarán todos tus marcadores y cámaras. Esta acción no se puede deshacer.')) return;
+          try {
+            await requestServer('/api/auth/account', { method: 'DELETE' });
+            showToast('success', '🗑️ Cuenta eliminada');
+            setAccount(null);
+            window.location.href = '/login.html';
+          } catch (error) {
+            if (error.status === 409) showToast('error', '❌ La cuenta de administrador predeterminada no se puede eliminar');
+            else showToast('error', '❌ No se pudo eliminar la cuenta');
+          }
+        });
         const profileForm = content.querySelector('#settings-profile-form');
         profileForm.querySelector('#settings-profile-username').value = account.username;
         profileForm.addEventListener('submit', async (e) => {

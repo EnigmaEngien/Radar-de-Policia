@@ -657,6 +657,32 @@ function createServer(options = {}) {
         return;
       }
 
+      if (requestUrl.pathname === '/api/auth/account' && request.method === 'DELETE') {
+        await ready;
+        const sessionUser = requireSession(request);
+        if (sessionUser.defaultAdmin) throw new HttpError(409, 'default_admin');
+        await withUserStore(async () => {
+          const user = users.find((item) => item.id === sessionUser.id);
+          if (!user) throw new HttpError(401, 'unauthorized');
+          await withMarkerStore(async () => {
+            await normalizeStore();
+            const nextMarkers = markers.filter((marker) => marker.userId !== user.id);
+            const nextCameras = cameras.filter((camera) => camera.userId !== user.id);
+            if (nextMarkers.length !== markers.length || nextCameras.length !== cameras.length) {
+              await persistState(nextMarkers, heatmap, nextCameras);
+              markers = nextMarkers;
+              cameras = nextCameras;
+            }
+          });
+          users = users.filter((item) => item.id !== user.id);
+          sessions.forEach((session, token) => { if (session.userId === user.id) sessions.delete(token); });
+          await persistUsers();
+          auditLog('account_self_delete', user.username, { ip: clientIp });
+        });
+        sendJson(response, 200, { ok: true }, { 'Set-Cookie': clearedSessionCookieHeader(isSecureRequest(request)) });
+        return;
+      }
+
       if (requestUrl.pathname === '/api/auth/logout' && request.method === 'POST') {
         const token = parseCookies(request)[SESSION_COOKIE];
         if (token) sessions.delete(token);
