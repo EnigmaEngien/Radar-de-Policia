@@ -797,6 +797,34 @@ test('comment author or admin can delete a comment', async () => {
   });
 });
 
+test('locks out an IP after too many failed logins across different usernames', async () => {
+  await withServer(async (baseUrl) => {
+    for (let i = 0; i < 10; i += 1) {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: `bot-${i}`, password: 'wrong-password-1' }),
+      });
+      assert.equal(response.status, 401);
+    }
+    const response = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'admin-password-1' }),
+    });
+    assert.equal(response.status, 429);
+  });
+});
+
+test('marks the CSRF cookie Secure behind a trusted proxy over HTTPS', async () => {
+  await withServer(async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/api/health`, { headers: { 'x-forwarded-proto': 'https' } });
+    assert.match(response.headers.get('set-cookie') || '', /pr_csrf=[^;]+; SameSite=Lax; Path=\/; Secure/);
+    const plain = await fetch(`${baseUrl}/api/health`);
+    assert.doesNotMatch(plain.headers.get('set-cookie') || '', /Secure/);
+  }, { trustProxy: true });
+});
+
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
   await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
     assert.equal((await fetch(`${baseUrl}/api/auth/me`)).status, 401);

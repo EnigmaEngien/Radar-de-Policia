@@ -24,7 +24,9 @@ const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;
 const USER_ROLES = new Set(['admin', 'user']);
 const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_IP_MAX_ATTEMPTS = 10;
 const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const AUDIT_LOG_MAX_FILES = 3;
 const API_RATE_MAX = 120;
 const API_RATE_WINDOW_MS = 60 * 1000;
 const REGISTER_RATE_MAX = 5;
@@ -272,14 +274,19 @@ function haversineMeters(a, b) {
 
 function sendJson(response, status, value, extraHeaders = {}) {
   const body = Buffer.from(JSON.stringify(value), 'utf8');
-  response.writeHead(status, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.length,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Connection': 'close',
     ...extraHeaders,
-  });
+  };
+  const existingCookie = response.getHeader('Set-Cookie');
+  if (existingCookie && headers['Set-Cookie']) {
+    headers['Set-Cookie'] = [...new Set([].concat(existingCookie, headers['Set-Cookie']))];
+  }
+  response.writeHead(status, headers);
   response.end(body);
 }
 
@@ -334,11 +341,14 @@ function createServer(options = {}) {
   function auditLog(action, actor, details = {}) {
     if (!auditFile) return;
     const line = JSON.stringify({ at: new Date().toISOString(), action, actor, ...details }) + '\n';
-    fs.promises.stat(auditFile).then((stat) => {
+    fs.promises.stat(auditFile).then(async (stat) => {
       if (stat.size > AUDIT_LOG_MAX_BYTES) {
-        return fs.promises.rename(auditFile, `${auditFile}.1`).catch(() => {});
+        await fs.promises.rm(`${auditFile}.${AUDIT_LOG_MAX_FILES}`, { force: true }).catch(() => {});
+        for (let index = AUDIT_LOG_MAX_FILES - 1; index >= 1; index -= 1) {
+          await fs.promises.rename(`${auditFile}.${index}`, `${auditFile}.${index + 1}`).catch(() => {});
+        }
+        await fs.promises.rename(auditFile, `${auditFile}.1`).catch(() => {});
       }
-      return undefined;
     }).catch(() => {}).then(() => {
       fs.promises.appendFile(auditFile, line).catch(() => {});
     });
@@ -459,21 +469,37 @@ function createServer(options = {}) {
   }
 
   function checkLoginAttempts(request, username) {
-    const key = `${getClientIp(request)}|${username.toLowerCase()}`;
+    const ip = getClientIp(request);
+    checkBucket(loginAttempts, `ip|${ip}`, LOGIN_IP_MAX_ATTEMPTS, LOGIN_WINDOW_MS);
+    checkBucket(loginAttempts, `user|${ip}|${username.toLowerCase()}`, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_MS);
+  }
+
+  function checkBucket(map, key, max, windowMs) {
     const currentTime = now();
-    const entry = loginAttempts.get(key);
-    if (entry && entry.resetAt > currentTime && entry.count >= LOGIN_MAX_ATTEMPTS) {
+    const entry = map.get(key);
+    if (entry && entry.resetAt > currentTime && entry.count >= max) {
       throw new HttpError(429, 'too_many_login_attempts');
     }
     if (!entry || entry.resetAt <= currentTime) {
-      loginAttempts.set(key, { count: 1, resetAt: currentTime + LOGIN_WINDOW_MS });
+      map.set(key, { count: 1, resetAt: currentTime + windowMs });
     } else {
       entry.count += 1;
     }
   }
 
+  function pruneExpiredMaps() {
+    const currentTime = now();
+    for (const map of [loginAttempts, rateBuckets]) {
+      for (const [key, entry] of map) {
+        if (entry.resetAt <= currentTime) map.delete(key);
+      }
+    }
+  }
+  const pruneTimer = setInterval(pruneExpiredMaps, 60 * 1000);
+  if (pruneTimer.unref) pruneTimer.unref();
+
   function clearLoginAttempts(request, username) {
-    loginAttempts.delete(`${getClientIp(request)}|${username.toLowerCase()}`);
+    loginAttempts.delete(`user|${getClientIp(request)}|${username.toLowerCase()}`);
   }
 
   const adminCredentials = options.admin || (
@@ -563,7 +589,8 @@ function createServer(options = {}) {
       const cookies = parseCookies(request);
 
       if (request.method === 'GET' && !cookies[CSRF_COOKIE]) {
-        response.setHeader('Set-Cookie', `${CSRF_COOKIE}=${crypto.randomBytes(16).toString('hex')}; SameSite=Lax; Path=/`);
+        const secureSuffix = isSecureRequest(request) ? '; Secure' : '';
+        response.setHeader('Set-Cookie', `${CSRF_COOKIE}=${crypto.randomBytes(16).toString('hex')}; SameSite=Lax; Path=/${secureSuffix}`);
       }
       if (request.method !== 'GET' && requestUrl.pathname.startsWith('/api/') &&
           requestUrl.pathname !== '/api/auth/login' && requestUrl.pathname !== '/api/auth/register') {
@@ -1052,6 +1079,7 @@ function createServer(options = {}) {
   server.requestTimeout = 15000;
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 5000;
+  server.on('close', () => clearInterval(pruneTimer));
   let connections = 0;
   server.on('connection', (socket) => {
     connections += 1;
