@@ -537,7 +537,7 @@
           const isSelf = state.account && user.id === state.account.id;
           const resetBtn = document.createElement('button');
           resetBtn.type = 'button';
-          resetBtn.textContent = '🔑 Contraseña';
+          resetBtn.textContent = 'Contraseña';
           resetBtn.addEventListener('click', async () => {
             const password = window.prompt('Nueva contraseña para ' + user.username + ' (mín. 8 caracteres):');
             if (!password) return;
@@ -575,7 +575,8 @@
           });
           const suspendBtn = document.createElement('button');
           suspendBtn.type = 'button';
-          suspendBtn.textContent = user.suspended ? '✅ Reactivar' : '⛔ Suspender';
+          suspendBtn.textContent = user.suspended ? 'Reactivar' : 'Suspender';
+          suspendBtn.classList.add(user.suspended ? 'settings-action-ok' : 'settings-action-danger');
           suspendBtn.disabled = isSelf && !user.suspended;
           suspendBtn.style.display = user.defaultAdmin ? 'none' : '';
           suspendBtn.title = user.suspended ? 'Reactivar cuenta' : 'Suspender cuenta (cierra su sesión)';
@@ -595,8 +596,9 @@
           });
           const deleteBtn = document.createElement('button');
           deleteBtn.type = 'button';
-          deleteBtn.textContent = '🗑️';
-          deleteBtn.className = 'settings-btn-danger';
+          deleteBtn.innerHTML = '<img src="assets/icons/trash.svg" alt="Eliminar" class="settings-inline-icon" />';
+          deleteBtn.title = 'Eliminar usuario y sus marcadores';
+          deleteBtn.className = 'settings-btn-danger settings-action-danger';
           deleteBtn.disabled = isSelf;
           deleteBtn.style.display = user.defaultAdmin ? 'none' : '';
           deleteBtn.title = 'Eliminar usuario y sus marcadores';
@@ -830,13 +832,13 @@
         if (commentText) {
           const canDeleteComment = state.account && (marker.comment.userId === state.account.id || state.account.role === 'admin');
           html += '<div class="popup-comment"><strong>💬 Comentario</strong><p>' + escapeHtml(commentText) + '</p>' +
-            (canDeleteComment ? '<button type="button" data-delete-comment="' + marker.id + '" class="popup-comment-delete-btn" title="Eliminar comentario">🗑️ Eliminar comentario</button>' : '') +
+            (canDeleteComment ? '<button type="button" data-delete-comment="' + marker.id + '" class="popup-comment-delete-btn settings-icon-btn" title="Eliminar comentario"><img src="assets/icons/trash.svg" alt="" class="settings-inline-icon" /> Eliminar comentario</button>' : '') +
             '</div>';
         } else {
           html += '<form data-comment-form class="popup-comment-form">' +
             '<label for="comment-' + marker.id + '">Agregar un comentario</label>' +
             '<textarea id="comment-' + marker.id + '" name="comment" rows="2" maxlength="' + MAX_COMMENT_LENGTH + '" required placeholder="Agrega información breve…"></textarea>' +
-            '<button type="submit" class="popup-comment-submit-btn">💬 Guardar comentario</button>' +
+            '<button type="submit" class="popup-comment-submit-btn">Guardar comentario</button>' +
             '</form>';
         }
         const vehicleTypeLabel = Object.prototype.hasOwnProperty.call(VEHICLE_TYPE_LABELS, marker.vehicleType)
@@ -859,7 +861,7 @@
         } else if (vehicleTypeLabel) {
           html += '<div class="popup-vehicle-type">' + VEHICLE_TYPE_EMOJI[marker.vehicleType] + ' <strong>' + vehicleTypeLabel + '</strong></div>';
         }
-        html += '<button type="button" data-remove-marker="' + marker.id + '" class="popup-remove-btn">🚩 Reportar / quitar marcador</button>';
+        html += '<button type="button" data-remove-marker="' + marker.id + '" class="popup-remove-btn">Reportar / quitar marcador</button>';
         html += '</div>';
         return html;
       }
@@ -867,7 +869,7 @@
       function buildCameraPopupContent(camera) {
         return '<div class="popup-card camera-popup">' +
           '<div class="popup-title"><img src="assets/icons/camera-marker.svg" alt="" class="camera-popup-icon"><span>Cámara fija</span></div>' +
-          '<button type="button" data-remove-camera="' + camera.id + '" class="popup-remove-btn">🗑️ Eliminar cámara</button>' +
+          '<button type="button" data-remove-camera="' + camera.id + '" class="popup-remove-btn settings-icon-btn"><img src="assets/icons/trash.svg" alt="" class="settings-inline-icon" /> Eliminar cámara</button>' +
           '</div>';
       }
 

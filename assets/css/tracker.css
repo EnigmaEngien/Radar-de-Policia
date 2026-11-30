@@ -359,6 +359,12 @@
     .settings-user-actions button:hover { background: #d1d5db; }
     html.dark .settings-user-actions button { background: #373B41; color: #F0F0F0; }
     html.dark .settings-user-actions button:hover { background: #4B4B4B; }
+    .settings-user-actions button.settings-action-danger,
+    .settings-user-actions button.settings-btn-danger { background: #dc2626; color: #fff; }
+    .settings-user-actions button.settings-action-danger:hover,
+    .settings-user-actions button.settings-btn-danger:hover { background: #b91c1c; }
+    .settings-user-actions button.settings-action-ok { background: #16a34a; color: #fff; }
+    .settings-user-actions button.settings-action-ok:hover { background: #15803d; }
     .settings-layout { display: flex; gap: 1rem; flex: 1; min-height: 0; }
     .settings-nav { border-right: 1px solid #e5e7eb; padding-right: 0.75rem; overflow: hidden; }
     html.dark .settings-nav { border-right-color: #373B41; }
