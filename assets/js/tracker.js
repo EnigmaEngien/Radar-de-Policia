@@ -153,10 +153,17 @@
         if (!state.serverBacked) writeJSON(K.cameras, list);
       }
 
+      function getCsrfToken() {
+        const match = document.cookie.match(/(?:^|;\s*)pr_csrf=([^;]+)/);
+        return match ? decodeURIComponent(match[1]) : '';
+      }
+
       async function requestServer(url, options = {}) {
+        const headers = { ...(options.headers || {}) };
+        if (options.method && options.method !== 'GET') headers['X-CSRF-Token'] = getCsrfToken();
         let response;
         try {
-          response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options });
+          response = await fetch(url, { cache: 'no-store', credentials: 'same-origin', ...options, headers });
         } catch (cause) {
           const error = new Error('No se puede acceder al servidor de pruebas');
           error.cause = cause;
@@ -765,7 +772,10 @@
         html += '</div>';
         const commentText = marker.comment && typeof marker.comment.text === 'string' ? marker.comment.text : '';
         if (commentText) {
-          html += '<div class="popup-comment"><strong>💬 Comentario</strong><p>' + escapeHtml(commentText) + '</p></div>';
+          const canDeleteComment = state.account && (marker.comment.userId === state.account.id || state.account.role === 'admin');
+          html += '<div class="popup-comment"><strong>💬 Comentario</strong><p>' + escapeHtml(commentText) + '</p>' +
+            (canDeleteComment ? '<button type="button" data-delete-comment="' + marker.id + '" class="popup-comment-delete-btn" title="Eliminar comentario">🗑️ Eliminar comentario</button>' : '') +
+            '</div>';
         } else {
           html += '<form data-comment-form class="popup-comment-form">' +
             '<label for="comment-' + marker.id + '">Agregar un comentario</label>' +
@@ -822,6 +832,13 @@
               e.stopPropagation();
               const id = removeBtn.getAttribute('data-remove-marker');
               if (id) removeMarker(id);
+              return;
+            }
+            const deleteCommentBtn = e.target.closest('[data-delete-comment]');
+            if (deleteCommentBtn) {
+              e.stopPropagation();
+              const id = deleteCommentBtn.getAttribute('data-delete-comment');
+              if (id) deleteMarkerComment(id);
               return;
             }
             const vehicleBtn = e.target.closest('[data-vehicle-type]');
@@ -1046,6 +1063,20 @@
         addCameraToMap(camera);
         showToast('success', '✅ Cámara agregada');
         if (!state.keepPlacementMode) setPlacementMode(null);
+      }
+
+      async function deleteMarkerComment(id) {
+        if (!requireAccount()) return;
+        if (!window.confirm('¿Eliminar este comentario?')) return;
+        if (!state.serverBacked) return;
+        try {
+          const response = await requestServer('/api/markers/' + encodeURIComponent(id) + '/comment', { method: 'DELETE' });
+          applySharedSnapshot(response);
+          showToast('success', '🗑️ Comentario eliminado');
+        } catch (error) {
+          if (error.status === 403) showToast('error', '❌ Solo el autor o un administrador pueden eliminar el comentario');
+          else showToast('error', '❌ No se pudo eliminar el comentario');
+        }
       }
 
       async function removeMarker(id) {

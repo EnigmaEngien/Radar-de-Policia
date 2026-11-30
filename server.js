@@ -16,6 +16,8 @@ const DUPLICATE_RADIUS_M = 30;
 const MAX_ACTIVE_MARKERS = 10;
 const MAX_REQUEST_BYTES = 16 * 1024;
 const SESSION_COOKIE = 'pr_session';
+const CSRF_COOKIE = 'pr_csrf';
+const AUDIT_LOG_MAX_BYTES = 5 * 1024 * 1024;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -28,7 +30,7 @@ const API_RATE_WINDOW_MS = 60 * 1000;
 const REGISTER_RATE_MAX = 5;
 const REGISTER_RATE_WINDOW_MS = 10 * 60 * 1000;
 const MAX_CONNECTIONS = 500;
-const CSP_POLICY = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://photon.komoot.io https://tiles.openfreemap.org; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const CSP_POLICY = "default-src 'self'; script-src 'self' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' https://photon.komoot.io https://tiles.openfreemap.org; font-src 'self' data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 let trustProxyEnabled = false;
 
@@ -40,7 +42,11 @@ function isSecureRequest(request) {
 function getClientIp(request) {
   if (trustProxyEnabled) {
     const forwarded = request.headers['x-forwarded-for'];
-    if (forwarded) return String(forwarded).split(',')[0].trim();
+    if (forwarded) {
+      const parts = String(forwarded).split(',').map((part) => part.trim()).filter(Boolean);
+      const candidate = parts[parts.length - 1] || '';
+      if (/^(\d{1,3}\.){3}\d{1,3}$/.test(candidate) || /^[0-9a-fA-F:]+$/.test(candidate)) return candidate;
+    }
   }
   return request.socket.remoteAddress || '';
 }
@@ -71,6 +77,9 @@ const STATIC_FILES = new Map([
   ['/assets/icons/gps.svg', 'assets/icons/gps.svg'],
   ['/assets/icons/sun.svg', 'assets/icons/sun.svg'],
   ['/assets/icons/moon.svg', 'assets/icons/moon.svg'],
+  ['/assets/js/theme-init.js', 'assets/js/theme-init.js'],
+  ['/assets/js/tailwind-config.js', 'assets/js/tailwind-config.js'],
+  ['/assets/js/login.js', 'assets/js/login.js'],
 ]);
 
 class HttpError extends Error {
@@ -137,7 +146,9 @@ function isValidComment(comment) {
     typeof comment.text === 'string' &&
     comment.text.trim().length > 0 &&
     comment.text.length <= MAX_COMMENT_LENGTH &&
-    Number.isFinite(comment.createdAt);
+    Number.isFinite(comment.createdAt) &&
+    (comment.userId === undefined ||
+      (typeof comment.userId === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(comment.userId)));
 }
 
 function isValidUser(user) {
@@ -163,24 +174,30 @@ function publicUser(user) {
   };
 }
 
-function hashPassword(password, salt) {
-  return crypto.scryptSync(password, salt, 64).toString('hex');
+function scryptAsync(password, salt) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (error, key) => (error ? reject(error) : resolve(key)));
+  });
 }
 
-function createUserRecord(username, password, role, now) {
+async function hashPassword(password, salt) {
+  return (await scryptAsync(password, salt)).toString('hex');
+}
+
+async function createUserRecord(username, password, role, now) {
   const salt = crypto.randomBytes(16).toString('hex');
   return {
     id: `user-${crypto.randomUUID()}`,
     username,
     role,
     salt,
-    hash: hashPassword(password, salt),
+    hash: await hashPassword(password, salt),
     createdAt: now,
   };
 }
 
-function verifyPassword(password, user) {
-  const hash = hashPassword(password, user.salt);
+async function verifyPassword(password, user) {
+  const hash = await hashPassword(password, user.salt);
   const a = Buffer.from(hash, 'hex');
   const b = Buffer.from(user.hash, 'hex');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
@@ -317,7 +334,14 @@ function createServer(options = {}) {
   function auditLog(action, actor, details = {}) {
     if (!auditFile) return;
     const line = JSON.stringify({ at: new Date().toISOString(), action, actor, ...details }) + '\n';
-    fs.promises.appendFile(auditFile, line).catch(() => {});
+    fs.promises.stat(auditFile).then((stat) => {
+      if (stat.size > AUDIT_LOG_MAX_BYTES) {
+        return fs.promises.rename(auditFile, `${auditFile}.1`).catch(() => {});
+      }
+      return undefined;
+    }).catch(() => {}).then(() => {
+      fs.promises.appendFile(auditFile, line).catch(() => {});
+    });
   }
 
   const rateBuckets = new Map();
@@ -435,7 +459,7 @@ function createServer(options = {}) {
   }
 
   function checkLoginAttempts(request, username) {
-    const key = `${request.socket.remoteAddress || ''}|${username.toLowerCase()}`;
+    const key = `${getClientIp(request)}|${username.toLowerCase()}`;
     const currentTime = now();
     const entry = loginAttempts.get(key);
     if (entry && entry.resetAt > currentTime && entry.count >= LOGIN_MAX_ATTEMPTS) {
@@ -449,7 +473,7 @@ function createServer(options = {}) {
   }
 
   function clearLoginAttempts(request, username) {
-    loginAttempts.delete(`${request.socket.remoteAddress || ''}|${username.toLowerCase()}`);
+    loginAttempts.delete(`${getClientIp(request)}|${username.toLowerCase()}`);
   }
 
   const adminCredentials = options.admin || (
@@ -457,13 +481,20 @@ function createServer(options = {}) {
       ? { username: process.env.RADAR_ADMIN_USERNAME, password: process.env.RADAR_ADMIN_PASSWORD }
       : null
   );
+  let ready = Promise.resolve();
   if (users.length === 0) {
     if (adminCredentials) {
       const username = validateUsername(adminCredentials.username);
       const password = validatePassword(adminCredentials.password);
-      users.push({ ...createUserRecord(username, password, 'admin', now()), defaultAdmin: true });
-      userQueue = userQueue
-        .then(() => persistUsers())
+      if (password.length < 12) {
+        console.warn('⚠️ La contraseña del administrador predeterminado es corta (< 12 caracteres). Cámbiala cuanto antes desde Configuración Avanzada → General.');
+      }
+      ready = userQueue
+        .then(() => createUserRecord(username, password, 'admin', now()))
+        .then((record) => {
+          users.push({ ...record, defaultAdmin: true });
+          return persistUsers();
+        })
         .then(() => console.log(`Cuenta de administrador "${username}" creada en ${usersFile}.`))
         .catch((error) => console.error('No se pudo guardar la cuenta de administrador:', error));
     } else {
@@ -529,8 +560,15 @@ function createServer(options = {}) {
     try {
       const requestUrl = new URL(request.url, 'http://localhost');
       const clientIp = getClientIp(request);
+      const cookies = parseCookies(request);
 
-      if (request.method !== 'GET' && requestUrl.pathname.startsWith('/api/')) {
+      if (request.method === 'GET' && !cookies[CSRF_COOKIE]) {
+        response.setHeader('Set-Cookie', `${CSRF_COOKIE}=${crypto.randomBytes(16).toString('hex')}; SameSite=Lax; Path=/`);
+      }
+      if (request.method !== 'GET' && requestUrl.pathname.startsWith('/api/') &&
+          requestUrl.pathname !== '/api/auth/login' && requestUrl.pathname !== '/api/auth/register') {
+        const csrfToken = request.headers['x-csrf-token'];
+        if (!csrfToken || csrfToken !== cookies[CSRF_COOKIE]) throw new HttpError(403, 'csrf_token_invalid');
         checkRateLimit(clientIp, 'api', apiRateMax, API_RATE_WINDOW_MS);
       }
 
@@ -540,13 +578,14 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/auth/login' && request.method === 'POST') {
+        await ready;
         const body = await readJsonBody(request);
         const username = typeof body.username === 'string' ? body.username.trim() : '';
         const password = typeof body.password === 'string' ? body.password : '';
         if (!username || !password) throw new HttpError(400, 'invalid_credentials');
         checkLoginAttempts(request, username);
         const user = users.find((item) => item.username.toLowerCase() === username.toLowerCase());
-        if (!user || user.suspended || !verifyPassword(password, user)) {
+        if (!user || user.suspended || !(await verifyPassword(password, user))) {
           auditLog('login_failed', username, { ip: clientIp });
           throw new HttpError(401, 'invalid_credentials');
         }
@@ -558,6 +597,7 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/auth/register' && request.method === 'POST') {
+        await ready;
         if (!allowRegistration) throw new HttpError(403, 'registration_disabled');
         checkRateLimit(clientIp, 'register', registerRateMax, REGISTER_RATE_WINDOW_MS);
         const body = await readJsonBody(request);
@@ -571,7 +611,7 @@ function createServer(options = {}) {
           if (users.some((item) => item.username.toLowerCase() === validatedUsername.toLowerCase())) {
             throw new HttpError(409, 'username_exists');
           }
-          const record = createUserRecord(validatedUsername, validatedPassword, 'user', now());
+          const record = await createUserRecord(validatedUsername, validatedPassword, 'user', now());
           users.push(record);
           await persistUsers();
           return record;
@@ -591,6 +631,7 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/auth/me' && request.method === 'GET') {
+        await ready;
         const user = getSessionUser(request);
         if (!user) throw new HttpError(401, 'unauthorized');
         sendJson(response, 200, { user: publicUser(user) });
@@ -598,6 +639,7 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/auth/profile' && request.method === 'PUT') {
+        await ready;
         const sessionUser = requireSession(request);
         const body = await readJsonBody(request);
         const result = await withUserStore(async () => {
@@ -613,7 +655,7 @@ function createServer(options = {}) {
           if (body.password !== undefined) {
             const password = validatePassword(body.password);
             user.salt = crypto.randomBytes(16).toString('hex');
-            user.hash = hashPassword(password, user.salt);
+            user.hash = await hashPassword(password, user.salt);
           }
           await persistUsers();
           return publicUser(user);
@@ -623,12 +665,14 @@ function createServer(options = {}) {
       }
 
       if (requestUrl.pathname === '/api/users' && request.method === 'GET') {
+        await ready;
         requireAdmin(request);
         sendJson(response, 200, { users: users.map(publicUser) });
         return;
       }
 
       if (requestUrl.pathname === '/api/users' && request.method === 'POST') {
+        await ready;
         requireAdmin(request);
         const body = await readJsonBody(request);
         const username = validateUsername(typeof body.username === 'string' ? body.username.trim() : '');
@@ -639,7 +683,7 @@ function createServer(options = {}) {
           if (users.some((item) => item.username.toLowerCase() === username.toLowerCase())) {
             throw new HttpError(409, 'username_exists');
           }
-          const user = createUserRecord(username, password, role, now());
+          const user = await createUserRecord(username, password, role, now());
           users.push(user);
           await persistUsers();
           return publicUser(user);
@@ -651,6 +695,7 @@ function createServer(options = {}) {
 
       const userActionRoute = requestUrl.pathname.match(/^\/api\/users\/([A-Za-z0-9._-]{1,100})\/(password|role|suspend)$/);
       if (userActionRoute && request.method === 'PUT') {
+        await ready;
         const requester = requireAdmin(request);
         const id = userActionRoute[1];
         const action = userActionRoute[2];
@@ -661,7 +706,7 @@ function createServer(options = {}) {
           if (action === 'password') {
             const password = validatePassword(body.password);
             user.salt = crypto.randomBytes(16).toString('hex');
-            user.hash = hashPassword(password, user.salt);
+            user.hash = await hashPassword(password, user.salt);
           } else           if (action === 'suspend') {
             const suspended = body.suspended;
             if (typeof suspended !== 'boolean') throw new HttpError(400, 'invalid_suspended');
@@ -696,6 +741,7 @@ function createServer(options = {}) {
 
       const userDeleteRoute = requestUrl.pathname.match(/^\/api\/users\/([A-Za-z0-9._-]{1,100})$/);
       if (userDeleteRoute && request.method === 'DELETE') {
+        await ready;
         const requester = requireAdmin(request);
         const id = userDeleteRoute[1];
         const result = await withUserStore(async () => {
@@ -812,7 +858,7 @@ function createServer(options = {}) {
 
       const commentRoute = requestUrl.pathname.match(/^\/api\/markers\/([A-Za-z0-9._-]{1,100})\/comment$/);
       if (request.method === 'POST' && commentRoute) {
-        requireSession(request);
+        const sessionUser = requireSession(request);
         const id = commentRoute[1];
         const text = validateComment(await readJsonBody(request));
         const result = await withMarkerStore(async () => {
@@ -821,10 +867,32 @@ function createServer(options = {}) {
           if (!marker) throw new HttpError(404, 'marker_not_found');
           if (marker.comment) throw new HttpError(409, 'comment_exists');
           const nextMarkers = markers.map((existing) => existing.id === id
-            ? { ...existing, comment: { text, createdAt: now() } }
+            ? { ...existing, comment: { text, createdAt: now(), userId: sessionUser.id } }
             : existing);
           await persistState(nextMarkers, heatmap);
           markers = nextMarkers;
+          return getSnapshot();
+        });
+        sendJson(response, 200, result);
+        return;
+      }
+
+      if (request.method === 'DELETE' && commentRoute) {
+        const sessionUser = requireSession(request);
+        const id = commentRoute[1];
+        const result = await withMarkerStore(async () => {
+          await normalizeStore();
+          const marker = markers.find((existing) => existing.id === id);
+          if (!marker) throw new HttpError(404, 'marker_not_found');
+          if (!marker.comment) throw new HttpError(404, 'comment_not_found');
+          const isAuthor = marker.comment.userId === sessionUser.id;
+          if (!isAuthor && sessionUser.role !== 'admin') throw new HttpError(403, 'not_comment_author');
+          const nextMarkers = markers.map((existing) => existing.id === id
+            ? { ...existing, comment: undefined }
+            : existing);
+          await persistState(nextMarkers, heatmap);
+          markers = nextMarkers;
+          if (!isAuthor) auditLog('comment_delete_admin', sessionUser.username, { markerId: id });
           return getSnapshot();
         });
         sendJson(response, 200, result);

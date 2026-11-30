@@ -214,6 +214,12 @@
     }
     html.dark .popup-comment { border-color: rgba(0,191,255,0.35); background: rgba(0,191,255,0.12); color: #F0F0F0; }
     .popup-comment p { margin: 0.2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .popup-comment-delete-btn {
+      margin-top: 0.35rem; border: 0; cursor: pointer; border-radius: 0.5rem; padding: 0.25rem 0.5rem;
+      background: rgba(220,38,38,0.12); color: #b91c1c; font-size: 0.72rem; font-weight: 600;
+    }
+    .popup-comment-delete-btn:hover { background: rgba(220,38,38,0.22); }
+    html.dark .popup-comment-delete-btn { color: #fca5a5; }
     .popup-comment-form { display: flex; flex-direction: column; gap: 0.35rem; }
     .popup-comment-form label { font-size: 0.75rem; font-weight: 600; }
     .popup-comment-form textarea {

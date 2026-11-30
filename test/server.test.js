@@ -16,6 +16,10 @@ async function withServer(run, serverOptions = {}) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   const baseUrl = `http://127.0.0.1:${address.port}`;
+  const healthResponse = await fetch(`${baseUrl}/api/health`);
+  const csrfCookie = (healthResponse.headers.get('set-cookie') || '').match(/pr_csrf=[^;]+/);
+  const csrfToken = csrfCookie ? csrfCookie[0].split('=')[1] : '';
+  const csrfCookiePair = csrfCookie ? csrfCookie[0] : '';
   const helpers = {
     async login(username = 'admin', password = 'admin-password-1') {
       const response = await fetch(`${baseUrl}/api/auth/login`, {
@@ -30,7 +34,10 @@ async function withServer(run, serverOptions = {}) {
       return match[0];
     },
     jsonHeaders(cookie) {
-      return { 'content-type': 'application/json', cookie };
+      return { 'content-type': 'application/json', cookie: `${csrfCookiePair}; ${cookie}`, 'x-csrf-token': csrfToken };
+    },
+    csrfOnlyHeaders() {
+      return { 'content-type': 'application/json', cookie: csrfCookiePair, 'x-csrf-token': csrfToken };
     },
   };
   try {
@@ -129,7 +136,7 @@ test('shares, persists and removes markers through the API', async () => {
     assert.deepEqual(listedData.markers, createdData.markers);
     assert.deepEqual(listedData.heatmap, []);
 
-    const removed = await fetch(`${baseUrl}/api/markers/${marker.id}`, { method: 'DELETE', headers: { cookie } });
+    const removed = await fetch(`${baseUrl}/api/markers/${marker.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(cookie) });
     assert.equal(removed.status, 200);
     const removedData = await removed.json();
     assert.deepEqual(removedData.markers, []);
@@ -178,7 +185,7 @@ test('shares permanent camera markers until explicitly deleted', async () => {
     assert.deepEqual(listed.heatmap, []);
 
     const freshCookie = await helpers.login();
-    const deleted = await fetch(`${baseUrl}/api/cameras/${camera.id}`, { method: 'DELETE', headers: { cookie: freshCookie } });
+    const deleted = await fetch(`${baseUrl}/api/cameras/${camera.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(freshCookie) });
     assert.equal(deleted.status, 200);
     const deletedData = await deleted.json();
     assert.deepEqual(deletedData.cameras, []);
@@ -252,7 +259,7 @@ test('adds one validated comment to a shared marker', async () => {
 
     const anonymous = await fetch(`${baseUrl}/api/markers/${marker.id}/comment`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: helpers.csrfOnlyHeaders(),
       body: JSON.stringify({ text: 'sin sesión' }),
     });
     assert.equal(anonymous.status, 401);
@@ -407,7 +414,7 @@ test('does not archive a marker removed before the two-minute dwell threshold', 
     assert.equal(created.status, 201);
 
     setNow(createdAt + 2 * 60 * 1000 - 1);
-    const removed = await fetch(`${baseUrl}/api/markers/${marker.id}`, { method: 'DELETE', headers: { cookie } });
+    const removed = await fetch(`${baseUrl}/api/markers/${marker.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(cookie) });
     assert.equal(removed.status, 200);
     const removedData = await removed.json();
     assert.deepEqual(removedData.markers, []);
@@ -440,7 +447,7 @@ test('rejects duplicate nearby markers, concurrent duplicates and malformed coor
 
     const anonymous = await fetch(`${baseUrl}/api/markers`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: helpers.csrfOnlyHeaders(),
       body: JSON.stringify(createMarker({ id: 'anon' })),
     });
     assert.equal(anonymous.status, 401);
@@ -541,19 +548,19 @@ test('admin can suspend users and wipe map data, with proper guards', async () =
       body: JSON.stringify({ id: 'wipe-camera', lat: -22.4, lng: -60.1, createdAt: getNow(), userId: 'x' }),
     });
 
-    assert.equal((await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE', headers: { cookie: aliceCookie } })).status, 403);
-    assert.equal((await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE' })).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE', headers: helpers.jsonHeaders(aliceCookie) })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE', headers: helpers.csrfOnlyHeaders() })).status, 401);
 
-    const wipedMarkers = await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    const wipedMarkers = await fetch(`${baseUrl}/api/admin/markers`, { method: 'DELETE', headers: helpers.jsonHeaders(adminCookie) });
     assert.equal(wipedMarkers.status, 200);
     assert.deepEqual((await wipedMarkers.json()).markers, []);
     assert.deepEqual(JSON.parse(fs.readFileSync(dataFile, 'utf8')).markers, []);
 
-    const wipedCameras = await fetch(`${baseUrl}/api/admin/cameras`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    const wipedCameras = await fetch(`${baseUrl}/api/admin/cameras`, { method: 'DELETE', headers: helpers.jsonHeaders(adminCookie) });
     assert.equal(wipedCameras.status, 200);
     assert.deepEqual((await wipedCameras.json()).cameras, []);
 
-    const wipedHeatmap = await fetch(`${baseUrl}/api/admin/heatmap`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    const wipedHeatmap = await fetch(`${baseUrl}/api/admin/heatmap`, { method: 'DELETE', headers: helpers.jsonHeaders(adminCookie) });
     assert.equal(wipedHeatmap.status, 200);
     assert.deepEqual((await wipedHeatmap.json()).heatmap, []);
 
@@ -609,7 +616,7 @@ test('protects the default admin and lets users change their own username and pa
       method: 'PUT', headers: helpers.jsonHeaders(adminCookie), body: JSON.stringify({ role: 'user' }),
     })).status, 409);
     assert.equal((await fetch(`${baseUrl}/api/users/${me.user.id}`, {
-      method: 'DELETE', headers: { cookie: adminCookie },
+      method: 'DELETE', headers: helpers.jsonHeaders(adminCookie),
     })).status, 409);
 
     await fetch(`${baseUrl}/api/users`, {
@@ -620,7 +627,7 @@ test('protects the default admin and lets users change their own username and pa
     const aliceMe = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: aliceCookie } })).json();
     assert.equal(aliceMe.user.defaultAdmin, false);
 
-    assert.equal((await fetch(`${baseUrl}/api/auth/profile`, { method: 'PUT' })).status, 401);
+    assert.equal((await fetch(`${baseUrl}/api/auth/profile`, { method: 'PUT', headers: helpers.csrfOnlyHeaders() })).status, 401);
 
     const taken = await fetch(`${baseUrl}/api/auth/profile`, {
       method: 'PUT', headers: helpers.jsonHeaders(aliceCookie), body: JSON.stringify({ username: 'admin' }),
@@ -688,7 +695,7 @@ test('rate limits mutating API calls per IP', async () => {
     const cookie = await helpers.login();
     let lastStatus = 0;
     for (let i = 0; i < 5; i += 1) {
-      const response = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+      const response = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: helpers.jsonHeaders(cookie) });
       lastStatus = response.status;
     }
     assert.equal(lastStatus, 429);
@@ -707,6 +714,87 @@ test('registration can be disabled via option/env', async () => {
     assert.equal(response.status, 403);
     assert.equal((await response.json()).error, 'registration_disabled');
   }, { allowRegistration: false });
+});
+
+test('rejects mutating API calls without a valid CSRF token', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const cookie = await helpers.login();
+    const noToken = await fetch(`${baseUrl}/api/markers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(createMarker({ id: 'csrf-test' })),
+    });
+    assert.equal(noToken.status, 403);
+    assert.equal((await noToken.json()).error, 'csrf_token_invalid');
+
+    const wrongToken = await fetch(`${baseUrl}/api/markers`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie, 'x-csrf-token': 'wrong' },
+      body: JSON.stringify(createMarker({ id: 'csrf-test' })),
+    });
+    assert.equal(wrongToken.status, 403);
+
+    const ok = await fetch(`${baseUrl}/api/markers`, {
+      method: 'POST',
+      headers: helpers.jsonHeaders(cookie),
+      body: JSON.stringify(createMarker({ id: 'csrf-test' })),
+    });
+    assert.equal(ok.status, 201);
+  });
+});
+
+test('comment author or admin can delete a comment', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const adminCookie = await helpers.login();
+    await fetch(`${baseUrl}/api/users`, {
+      method: 'POST', headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1', role: 'user' }),
+    });
+    await fetch(`${baseUrl}/api/users`, {
+      method: 'POST', headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ username: 'bob', password: 'bob-password-1', role: 'user' }),
+    });
+    const aliceCookie = await helpers.login('alice', 'alice-password-1');
+    const bobCookie = await helpers.login('bob', 'bob-password-1');
+
+    const created = await fetch(`${baseUrl}/api/markers`, {
+      method: 'POST', headers: helpers.jsonHeaders(aliceCookie), body: JSON.stringify(createMarker({ id: 'comment-marker' })),
+    });
+    assert.equal(created.status, 201);
+    const markerId = (await created.json()).markers[0].id;
+
+    const commented = await fetch(`${baseUrl}/api/markers/${markerId}/comment`, {
+      method: 'POST', headers: helpers.jsonHeaders(aliceCookie), body: JSON.stringify({ text: 'comentario de alice' }),
+    });
+    assert.equal(commented.status, 200);
+    const storedComment = (await commented.json()).markers[0].comment;
+    assert.equal(typeof storedComment.userId, 'string');
+
+    const bobDelete = await fetch(`${baseUrl}/api/markers/${markerId}/comment`, {
+      method: 'DELETE', headers: helpers.jsonHeaders(bobCookie),
+    });
+    assert.equal(bobDelete.status, 403);
+
+    const aliceDelete = await fetch(`${baseUrl}/api/markers/${markerId}/comment`, {
+      method: 'DELETE', headers: helpers.jsonHeaders(aliceCookie),
+    });
+    assert.equal(aliceDelete.status, 200);
+    assert.equal((await aliceDelete.json()).markers[0].comment, undefined);
+
+    await fetch(`${baseUrl}/api/markers/${markerId}/comment`, {
+      method: 'POST', headers: helpers.jsonHeaders(aliceCookie), body: JSON.stringify({ text: 'otro comentario' }),
+    });
+    const adminDelete = await fetch(`${baseUrl}/api/markers/${markerId}/comment`, {
+      method: 'DELETE', headers: helpers.jsonHeaders(adminCookie),
+    });
+    assert.equal(adminDelete.status, 200);
+    assert.equal((await adminDelete.json()).markers[0].comment, undefined);
+
+    const missing = await fetch(`${baseUrl}/api/markers/${markerId}/comment`, {
+      method: 'DELETE', headers: helpers.jsonHeaders(adminCookie),
+    });
+    assert.equal(missing.status, 404);
+  });
 });
 
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
@@ -736,7 +824,7 @@ test('bootstraps the admin account and requires login for actions while reads st
     assert.equal(storedUsers[0].role, 'admin');
     assert.match(storedUsers[0].hash, /^[0-9a-f]{128}$/);
 
-    const logout = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { cookie } });
+    const logout = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: helpers.jsonHeaders(cookie) });
     assert.equal(logout.status, 200);
     assert.equal((await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie } })).status, 401);
   });
@@ -793,7 +881,7 @@ test('admin manages users and ownership rules protect markers', async () => {
     const ownerId = (await createdMarker.json()).markers[0].userId;
     assert.equal(ownerId, alice.id);
 
-    const adminDelete = await fetch(`${baseUrl}/api/markers/${marker.id}`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    const adminDelete = await fetch(`${baseUrl}/api/markers/${marker.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(adminCookie) });
     assert.equal(adminDelete.status, 200);
 
     const marker2 = createMarker({ id: 'owned-marker-2' });
@@ -809,9 +897,9 @@ test('admin manages users and ownership rules protect markers', async () => {
     });
     const bob = (await bobCreate.json()).user;
     const bobCookie = await helpers.login('bob', 'bob-password-1');
-    const bobDelete = await fetch(`${baseUrl}/api/markers/${marker2.id}`, { method: 'DELETE', headers: { cookie: bobCookie } });
+    const bobDelete = await fetch(`${baseUrl}/api/markers/${marker2.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(bobCookie) });
     assert.equal(bobDelete.status, 403);
-    const aliceDelete = await fetch(`${baseUrl}/api/markers/${marker2.id}`, { method: 'DELETE', headers: { cookie: aliceCookie } });
+    const aliceDelete = await fetch(`${baseUrl}/api/markers/${marker2.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(aliceCookie) });
     assert.equal(aliceDelete.status, 200);
 
     const reset = await fetch(`${baseUrl}/api/users/${alice.id}/password`, {
@@ -847,7 +935,7 @@ test('admin manages users and ownership rules protect markers', async () => {
     });
     assert.equal(adminSelfDemote.status, 409);
 
-    const deleteSelf = await fetch(`${baseUrl}/api/users/${alice.id}`, { method: 'DELETE', headers: { cookie: aliceCookie2 } });
+    const deleteSelf = await fetch(`${baseUrl}/api/users/${alice.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(aliceCookie2) });
     assert.equal(deleteSelf.status, 403);
 
     await fetch(`${baseUrl}/api/markers`, {
@@ -855,14 +943,14 @@ test('admin manages users and ownership rules protect markers', async () => {
       headers: helpers.jsonHeaders(aliceCookie2),
       body: JSON.stringify(createMarker({ id: 'cascade-marker' })),
     });
-    const deleted = await fetch(`${baseUrl}/api/users/${alice.id}`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    const deleted = await fetch(`${baseUrl}/api/users/${alice.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(adminCookie) });
     assert.equal(deleted.status, 200);
     const usersAfterDelete = await (await fetch(`${baseUrl}/api/users`, { headers: { cookie: adminCookie } })).json();
     assert.equal(usersAfterDelete.users.some((user) => user.id === alice.id), false);
     const snapshotAfterDelete = await (await fetch(`${baseUrl}/api/markers`)).json();
     assert.equal(snapshotAfterDelete.markers.some((m) => m.id === 'cascade-marker'), false);
 
-    const lastAdmin = await fetch(`${baseUrl}/api/users/${(await (await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: adminCookie } })).json()).user.id}`, { method: 'DELETE', headers: { cookie: adminCookie } });
+    const lastAdmin = await fetch(`${baseUrl}/api/users/${(await (await fetch(`${baseUrl}/api/auth/me`, { headers: { cookie: adminCookie } })).json()).user.id}`, { method: 'DELETE', headers: helpers.jsonHeaders(adminCookie) });
     assert.equal(lastAdmin.status, 409);
   });
 });
