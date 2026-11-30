@@ -610,9 +610,13 @@ function createServer(options = {}) {
         const username = typeof body.username === 'string' ? body.username.trim() : '';
         const password = typeof body.password === 'string' ? body.password : '';
         if (!username || !password) throw new HttpError(400, 'invalid_credentials');
-        checkLoginAttempts(request, username);
         const user = users.find((item) => item.username.toLowerCase() === username.toLowerCase());
-        if (!user || user.suspended || !(await verifyPassword(password, user))) {
+        if (user && user.suspended) {
+          auditLog('login_suspended', username, { ip: clientIp });
+          throw new HttpError(401, 'account_suspended');
+        }
+        checkLoginAttempts(request, username);
+        if (!user || !(await verifyPassword(password, user))) {
           auditLog('login_failed', username, { ip: clientIp });
           throw new HttpError(401, 'invalid_credentials');
         }

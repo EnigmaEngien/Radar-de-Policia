@@ -825,6 +825,34 @@ test('marks the CSRF cookie Secure behind a trusted proxy over HTTPS', async () 
   }, { trustProxy: true });
 });
 
+test('login attempts on a suspended account do not trigger the rate-limit lockout', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const adminCookie = await helpers.login();
+    await fetch(`${baseUrl}/api/users`, {
+      method: 'POST', headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1', role: 'user' }),
+    });
+    const users = await (await fetch(`${baseUrl}/api/users`, { headers: { cookie: adminCookie } })).json();
+    const alice = users.users.find((user) => user.username === 'alice');
+    const suspend = async (suspended) => fetch(`${baseUrl}/api/users/${alice.id}/suspend`, {
+      method: 'PUT', headers: helpers.jsonHeaders(adminCookie), body: JSON.stringify({ suspended }),
+    });
+    const loginAlice = () => fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1' }),
+    });
+
+    await suspend(true);
+    for (let i = 0; i < 12; i += 1) {
+      const attempt = await loginAlice();
+      assert.equal(attempt.status, 401);
+      assert.equal((await attempt.json()).error, 'account_suspended');
+    }
+    await suspend(false);
+    assert.equal((await loginAlice()).status, 200);
+  });
+});
+
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
   await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
     assert.equal((await fetch(`${baseUrl}/api/auth/me`)).status, 401);

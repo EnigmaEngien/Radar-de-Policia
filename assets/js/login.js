@@ -52,9 +52,10 @@
         }),
       });
       var data = await response.json().catch(function () { return {}; });
-      if (!response.ok) {
-        if (response.status === 409) showError('Ese usuario ya existe. Prueba a entrar.');
-        else if (response.status === 401) showError('Usuario o contraseña incorrectos.');
+          if (!response.ok) {
+            if (response.status === 409) showError('Ese usuario ya existe. Prueba a entrar.');
+            else if (response.status === 401 && data.error === 'account_suspended') showError('Esta cuenta está suspendida. Contacta al administrador para más información.');
+            else if (response.status === 401) showError('Usuario o contraseña incorrectos.');
         else if (response.status === 429) showError('Demasiados intentos. Espera un minuto.');
         else if (response.status === 403 && data.error === 'registration_disabled') showError('El registro está desactivado. Pide una cuenta al administrador.');
         else if (response.status === 400) showError('Revisa el usuario (3–32 caracteres) y la contraseña (mín. 8).');
