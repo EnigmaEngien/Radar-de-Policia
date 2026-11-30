@@ -85,6 +85,8 @@ const STATIC_FILES = new Map([
   ['/assets/icons/refresh.svg', 'assets/icons/refresh.svg'],
   ['/assets/icons/download.svg', 'assets/icons/download.svg'],
   ['/assets/icons/trash.svg', 'assets/icons/trash.svg'],
+  ['/assets/icons/car.svg', 'assets/icons/car.svg'],
+  ['/assets/icons/motorcycle.svg', 'assets/icons/motorcycle.svg'],
 ]);
 
 class HttpError extends Error {

@@ -20,7 +20,7 @@
 ## Cuentas y administración
 
 - En `login.html` los usuarios entran o crean cuenta (registro abierto; desactívalo con `RADAR_ALLOW_REGISTRATION=false`). La primera cuenta de administrador se crea desde `.env` (`RADAR_ADMIN_USERNAME` / `RADAR_ADMIN_PASSWORD`).
-- **Configuración Avanzada** (panel flotante con desenfoque): secciones *General* (mi cuenta, cambiar usuario/contraseña, eliminar mi cuenta, estado del servidor), *Usuarios* (crear, suspender/reactivar, cambiar rol, restablecer contraseña, eliminar — el admin predeterminado está protegido), *Auditoría* (registro en vivo con descarga) y *Datos* (borrar marcadores, cámaras o mapa de calor).
+- **Configuración Avanzada**: secciones *General* (mi cuenta, cambiar usuario/contraseña, eliminar mi cuenta, estado del servidor), *Usuarios* (crear, suspender/reactivar, cambiar rol, restablecer contraseña, eliminar — el admin predeterminado está protegido), *Auditoría* (registro en vivo con descarga) y *Datos* (borrar marcadores, cámaras o mapa de calor).
 - Seguridad: contraseñas con scrypt, sesiones en servidor con cookie `HttpOnly; SameSite=Lax`, CSRF en escrituras, límite de tasa por IP, cabeceras de seguridad + CSP, registro de auditoría con rotación.
 
 ## Cómo se ejecuta (setup local / LAN)

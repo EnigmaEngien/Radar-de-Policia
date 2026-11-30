@@ -7,7 +7,7 @@
       const HEATMAP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
       const VEHICLE_SELECTION_WINDOW_MS = 2 * 60 * 1000;
       const VEHICLE_TYPE_LABELS = { car: 'Automóvil', motorcycle: 'Motocicleta' };
-      const VEHICLE_TYPE_EMOJI = { car: '🚗', motorcycle: '🏍️' };
+      const VEHICLE_TYPE_ICON = { car: 'assets/icons/car.svg', motorcycle: 'assets/icons/motorcycle.svg' };
       const MAX_COMMENT_LENGTH = 280;
       const COOLDOWN_MS = 30_000;
       const DUPLICATE_RADIUS_M = 30;
@@ -813,8 +813,8 @@
       }
 
       function createPoliceIcon(fresh, hasComment, vehicleType) {
-        const vehicleBadge = Object.prototype.hasOwnProperty.call(VEHICLE_TYPE_EMOJI, vehicleType)
-          ? '<span class="police-vehicle-badge" title="Vehículo: ' + VEHICLE_TYPE_LABELS[vehicleType] + '" aria-label="Vehículo: ' + VEHICLE_TYPE_LABELS[vehicleType] + '">' + VEHICLE_TYPE_EMOJI[vehicleType] + '</span>'
+        const vehicleBadge = Object.prototype.hasOwnProperty.call(VEHICLE_TYPE_ICON, vehicleType)
+          ? '<span class="police-vehicle-badge" title="Vehículo: ' + VEHICLE_TYPE_LABELS[vehicleType] + '" aria-label="Vehículo: ' + VEHICLE_TYPE_LABELS[vehicleType] + '"><img src="' + VEHICLE_TYPE_ICON[vehicleType] + '" alt=""></span>'
           : '';
         return L.divIcon({
           className: 'police-marker-icon',
@@ -869,14 +869,14 @@
             '<div class="popup-vehicle-options" role="group" aria-label="Tipo de vehículo">' +
             '<button type="button" data-vehicle-type="car" class="popup-vehicle-option' +
             (marker.vehicleType === 'car' ? ' is-selected' : '') +
-            '" aria-label="Automóvil" aria-pressed="' + (marker.vehicleType === 'car') + '">🚗</button>' +
-            '<button type="button" data-vehicle-type="motorcycle" class="popup-vehicle-option' +
-            (marker.vehicleType === 'motorcycle' ? ' is-selected' : '') +
-            '" aria-label="Motocicleta" aria-pressed="' + (marker.vehicleType === 'motorcycle') + '">🏍️</button>' +
+             '" aria-label="Automóvil" aria-pressed="' + (marker.vehicleType === 'car') + '"><img src="assets/icons/car.svg" alt=""></button>' +
+             '<button type="button" data-vehicle-type="motorcycle" class="popup-vehicle-option' +
+             (marker.vehicleType === 'motorcycle' ? ' is-selected' : '') +
+             '" aria-label="Motocicleta" aria-pressed="' + (marker.vehicleType === 'motorcycle') + '"><img src="assets/icons/motorcycle.svg" alt=""></button>' +
             '</div>' +
             '</div>';
         } else if (vehicleTypeLabel) {
-          html += '<div class="popup-vehicle-type">' + VEHICLE_TYPE_EMOJI[marker.vehicleType] + ' <strong>' + vehicleTypeLabel + '</strong></div>';
+          html += '<div class="popup-vehicle-type"><img src="' + VEHICLE_TYPE_ICON[marker.vehicleType] + '" alt="" class="popup-vehicle-type-icon"> <strong>' + vehicleTypeLabel + '</strong></div>';
         }
         html += '<button type="button" data-remove-marker="' + marker.id + '" class="popup-remove-btn">Reportar / quitar marcador</button>';
         html += '</div>';
@@ -1798,7 +1798,7 @@
           if (vehicleTypeLabel) {
             const display = document.createElement('div');
             display.className = 'popup-vehicle-type';
-            display.textContent = VEHICLE_TYPE_EMOJI[marker.vehicleType] + ' ' + vehicleTypeLabel;
+            display.innerHTML = '<img src="' + VEHICLE_TYPE_ICON[marker.vehicleType] + '" alt="" class="popup-vehicle-type-icon"> <strong>' + vehicleTypeLabel + '</strong>';
             section.replaceWith(display);
           } else {
             section.remove();

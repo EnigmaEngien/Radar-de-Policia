@@ -188,9 +188,10 @@
       box-shadow: 0 1px 4px rgba(0,0,0,0.4);
     }
     .police-vehicle-badge {
-      position: absolute; bottom: -9px; right: -10px; font-size: 21px; line-height: 1;
-      filter: sepia(1) saturate(6) hue-rotate(175deg) brightness(0.9) drop-shadow(0 1px 2px rgba(0,0,0,0.55));
+      position: absolute; bottom: -9px; right: -10px; width: 21px; height: 21px; color: #00BFFF;
+      filter: drop-shadow(0 1px 2px rgba(0,0,0,0.55));
     }
+    .police-vehicle-badge img { display: block; width: 100%; height: 100%; }
     @keyframes pin-drop { from { opacity: 0; transform: translateY(-14px) scale(0.7); } to { opacity: 1; transform: translateY(0) scale(1); } }
     @keyframes pin-glow {
       0%,100% { box-shadow: 0 3px 10px rgba(0,0,0,0.35), 0 0 0 0 rgba(239,68,68,0.75); }
@@ -235,8 +236,11 @@
     .popup-vehicle-options { display: flex; gap: 0.5rem; }
     .popup-vehicle-option {
       flex: 1; padding: 0.4rem; border: 1px solid #cbd5e1; border-radius: 0.5rem;
-      background: #fff; color: #111827; font-size: 1.25rem; line-height: 1.4; cursor: pointer;
+      background: #fff; color: #111827; cursor: pointer; display: grid; place-items: center;
     }
+    .popup-vehicle-option img { height: 1.6rem; width: auto; display: block; }
+    .popup-vehicle-type { display: flex; align-items: center; gap: 0.4rem; }
+    .popup-vehicle-type-icon { width: 1.4rem; height: 1.4rem; flex-shrink: 0; }
     .popup-vehicle-option:hover { background: #f0f9ff; border-color: #7dd3fc; }
     .popup-vehicle-option.is-selected { border-color: #0284c7; background: #e0f2fe; box-shadow: inset 0 0 0 1px #0284c7; }
     .popup-vehicle-option:disabled { opacity: 0.6; cursor: wait; }
