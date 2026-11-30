@@ -853,6 +853,33 @@ test('login attempts on a suspended account do not trigger the rate-limit lockou
   });
 });
 
+test('admin audit endpoint returns entries and supports download, others are blocked', async () => {
+  await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
+    const adminCookie = await helpers.login();
+    await fetch(`${baseUrl}/api/users`, {
+      method: 'POST', headers: helpers.jsonHeaders(adminCookie),
+      body: JSON.stringify({ username: 'alice', password: 'alice-password-1', role: 'user' }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const audit = await fetch(`${baseUrl}/api/admin/audit`, { headers: { cookie: adminCookie } });
+    assert.equal(audit.status, 200);
+    const entries = (await audit.json()).entries;
+    assert.ok(entries.some((entry) => entry.action === 'login' && entry.actor === 'admin'));
+    assert.ok(entries.some((entry) => entry.action === 'user_create' && entry.target === 'alice'));
+    assert.ok(entries.every((entry) => !('hash' in entry) && !('password' in entry)));
+
+    const download = await fetch(`${baseUrl}/api/admin/audit?download=1`, { headers: { cookie: adminCookie } });
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get('content-disposition') || '', /attachment; filename="audit.log"/);
+    assert.match(await download.text(), /user_create/);
+
+    const aliceCookie = await helpers.login('alice', 'alice-password-1');
+    assert.equal((await fetch(`${baseUrl}/api/admin/audit`, { headers: { cookie: aliceCookie } })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/admin/audit`, { headers: helpers.csrfOnlyHeaders() })).status, 401);
+  });
+});
+
 test('bootstraps the admin account and requires login for actions while reads stay public', async () => {
   await withServer(async (baseUrl, dataFile, setNow, getNow, helpers) => {
     assert.equal((await fetch(`${baseUrl}/api/auth/me`)).status, 401);

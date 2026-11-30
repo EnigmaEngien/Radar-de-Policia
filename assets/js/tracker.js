@@ -245,6 +245,7 @@
         { id: 'general', label: 'General' },
         { id: 'usuarios', label: 'Usuarios' },
         { id: 'datos', label: 'Datos' },
+        { id: 'audit', label: 'Auditoría' },
       ];
       let settingsSection = 'general';
 
@@ -294,7 +295,56 @@
         const isAdmin = state.account.role === 'admin';
         if (isAdmin && settingsSection === 'usuarios') renderUsersSection(content);
         else if (isAdmin && settingsSection === 'datos') renderDataSection(content);
+        else if (isAdmin && settingsSection === 'audit') renderAuditSection(content);
         else renderGeneralSection(content);
+      }
+
+      function refreshAuditIfOpen() {
+        if (els.settingsBody && els.settingsBody.querySelector('#settings-audit-list')) loadAuditLog();
+      }
+
+      function renderAuditSection(content) {
+        content.innerHTML =
+          '<section class="settings-section settings-section--audit">' +
+          '<h3>Auditoría</h3>' +
+          '<div class="settings-audit-actions">' +
+          '<button id="settings-audit-refresh" type="button" class="settings-btn settings-btn-secondary settings-icon-btn" style="width:auto"><img src="assets/icons/refresh.svg" alt="" class="settings-inline-icon" /> Actualizar</button>' +
+          '<a id="settings-audit-download" class="settings-btn settings-icon-btn" style="width:auto;text-decoration:none" href="/api/admin/audit?download=1" download="audit.log"><img src="assets/icons/download.svg" alt="" class="settings-inline-icon" /> Descargar</a>' +
+          '</div>' +
+          '<div id="settings-audit-list" class="settings-audit-list"><p class="settings-hint">Cargando…</p></div>' +
+          '</section>';
+        content.querySelector('#settings-audit-refresh').addEventListener('click', loadAuditLog);
+        loadAuditLog();
+      }
+
+      async function loadAuditLog() {
+        const listEl = els.settingsBody && els.settingsBody.querySelector('#settings-audit-list');
+        if (!listEl) return;
+        try {
+          const data = await requestServer('/api/admin/audit');
+          const entries = data.entries || [];
+          if (!entries.length) {
+            listEl.innerHTML = '<p class="settings-hint">Sin eventos todavía.</p>';
+            return;
+          }
+          listEl.innerHTML = '';
+          for (const entry of entries.slice().reverse()) {
+            const row = document.createElement('div');
+            row.className = 'settings-audit-row';
+            const time = document.createElement('span');
+            time.className = 'settings-audit-time';
+            time.textContent = entry.at ? new Date(entry.at).toLocaleString() : '—';
+            const text = document.createElement('span');
+            text.className = 'settings-audit-text';
+            const details = Object.entries(entry).filter(([key]) => !['at', 'action', 'actor'].includes(key))
+              .map(([key, value]) => key + '=' + value).join(' ');
+            text.textContent = entry.action + (entry.actor ? ' · ' + entry.actor : '') + (details ? ' · ' + details : '');
+            row.appendChild(time); row.appendChild(text);
+            listEl.appendChild(row);
+          }
+        } catch (error) {
+          listEl.innerHTML = '<p class="settings-hint">No se pudo cargar el registro.</p>';
+        }
       }
 
       function renderGeneralSection(content) {
@@ -396,6 +446,7 @@
               collapse.classList.remove('is-open');
               addBtn.textContent = '+ Agregar usuario';
               loadSettingsUsers();
+              refreshAuditIfOpen();
           } catch (error) {
             if (error.status === 409) showToast('warning', '⚠️ Ese usuario ya existe');
             else showToast('error', '❌ No se pudo crear el usuario');
@@ -408,11 +459,11 @@
           '<section class="settings-section">' +
           '<h3>Datos</h3>' +
           '<div class="settings-danger-row"><p>Quita todos los marcadores activos del mapa.</p>' +
-          '<button type="button" class="settings-btn settings-btn-danger" data-wipe="markers">🗑️ Borrar marcadores</button></div>' +
+          '<button type="button" class="settings-btn settings-btn-danger settings-icon-btn" data-wipe="markers"><img src="assets/icons/trash.svg" alt="" class="settings-inline-icon" /> Borrar marcadores</button></div>' +
           '<div class="settings-danger-row"><p>Quita todas las cámaras fijas del mapa.</p>' +
-          '<button type="button" class="settings-btn settings-btn-danger" data-wipe="cameras">🗑️ Borrar cámaras</button></div>' +
+          '<button type="button" class="settings-btn settings-btn-danger settings-icon-btn" data-wipe="cameras"><img src="assets/icons/trash.svg" alt="" class="settings-inline-icon" /> Borrar cámaras</button></div>' +
           '<div class="settings-danger-row"><p>Quita todo el historial del mapa de calor.</p>' +
-          '<button type="button" class="settings-btn settings-btn-danger" data-wipe="heatmap">🗑️ Borrar mapa de calor</button></div>' +
+          '<button type="button" class="settings-btn settings-btn-danger settings-icon-btn" data-wipe="heatmap"><img src="assets/icons/trash.svg" alt="" class="settings-inline-icon" /> Borrar mapa de calor</button></div>' +
           '</section>';
         const labels = {
           markers: ['todos los marcadores', '¿Quitar todos los marcadores activos?'],
@@ -428,6 +479,7 @@
               await requestServer('/api/admin/' + kind, { method: 'DELETE' });
               showToast('success', '🗑️ Se quitó ' + labels[kind][0]);
               refreshSharedMarkers();
+              refreshAuditIfOpen();
             } catch (error) {
               showToast('error', '❌ No se pudo borrar ' + labels[kind][0]);
             } finally {
@@ -496,6 +548,7 @@
                 body: JSON.stringify({ password }),
               });
               showToast('success', '✅ Contraseña actualizada');
+              refreshAuditIfOpen();
             } catch (error) {
               showToast('error', error.status === 400 ? '❌ La contraseña debe tener entre 8 y 128 caracteres' : '❌ No se pudo actualizar la contraseña');
             }
@@ -515,6 +568,7 @@
               });
               showToast('success', '✅ Rol actualizado');
               loadSettingsUsers();
+              refreshAuditIfOpen();
             } catch (error) {
               showToast('error', error.status === 409 ? '❌ No se puede quitar el último administrador' : '❌ No se pudo cambiar el rol');
             }
@@ -534,6 +588,7 @@
               });
               showToast('success', user.suspended ? '✅ Cuenta reactivada' : '⛔ Cuenta suspendida');
               loadSettingsUsers();
+              refreshAuditIfOpen();
             } catch (error) {
               showToast('error', error.status === 409 ? '❌ No se puede suspender al administrador principal' : '❌ No se pudo cambiar el estado de la cuenta');
             }
@@ -552,6 +607,7 @@
               showToast('success', '🗑️ Usuario eliminado');
               loadSettingsUsers();
               refreshSharedMarkers();
+              refreshAuditIfOpen();
             } catch (error) {
               showToast('error', error.status === 409 ? '❌ No se puede eliminar al administrador principal' : '❌ No se pudo eliminar el usuario');
             }

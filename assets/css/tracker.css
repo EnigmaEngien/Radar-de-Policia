@@ -382,6 +382,17 @@
     .settings-content::-webkit-scrollbar-thumb { background: #9ca3af; border-radius: 9999px; }
     html.dark .settings-content::-webkit-scrollbar-thumb { background: #4B4B4B; }
     .settings-inline-icon { width: 1rem; height: 1rem; display: inline-block; vertical-align: -0.2em; }
+    .settings-audit-actions { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .settings-icon-btn { display: inline-flex; align-items: center; gap: 0.4rem; }
+    .settings-section--audit { display: flex; flex-direction: column; height: 100%; margin-bottom: 0; }
+    .settings-audit-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.25rem;
+      border: 1px solid #e5e7eb; border-radius: 0.75rem; padding: 0.5rem; background: #f9fafb;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.72rem; }
+    html.dark .settings-audit-list { border-color: #373B41; background: #1D1F21; }
+    .settings-audit-row { display: flex; gap: 0.6rem; padding: 0.2rem 0.25rem; border-radius: 0.4rem; }
+    .settings-audit-row:hover { background: rgba(0,191,255,0.08); }
+    .settings-audit-time { color: #7F7F7F; white-space: nowrap; flex-shrink: 0; }
+    .settings-audit-text { overflow-wrap: anywhere; }
     .settings-suspended-badge { font-size: 0.65rem; font-weight: 700; text-transform: uppercase; padding: 0.1rem 0.4rem; border-radius: 9999px; background: #fee2e2; color: #b91c1c; margin-left: 0.35rem; }
     html.dark .settings-suspended-badge { background: rgba(220,38,38,0.2); color: #fca5a5; }
     .settings-danger-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 0.75rem; border: 1px solid #fecaca; border-radius: 0.75rem; background: #fef2f2; margin-bottom: 0.5rem; font-size: 0.8125rem; }

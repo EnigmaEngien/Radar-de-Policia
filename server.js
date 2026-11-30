@@ -82,6 +82,9 @@ const STATIC_FILES = new Map([
   ['/assets/js/theme-init.js', 'assets/js/theme-init.js'],
   ['/assets/js/tailwind-config.js', 'assets/js/tailwind-config.js'],
   ['/assets/js/login.js', 'assets/js/login.js'],
+  ['/assets/icons/refresh.svg', 'assets/icons/refresh.svg'],
+  ['/assets/icons/download.svg', 'assets/icons/download.svg'],
+  ['/assets/icons/trash.svg', 'assets/icons/trash.svg'],
 ]);
 
 class HttpError extends Error {
@@ -1036,6 +1039,34 @@ function createServer(options = {}) {
         });
         auditLog('wipe_heatmap', admin.username);
         sendJson(response, 200, snapshot);
+        return;
+      }
+
+      if (requestUrl.pathname === '/api/admin/audit' && request.method === 'GET') {
+        requireAdmin(request);
+        if (requestUrl.searchParams.get('download') === '1') {
+          let content = '';
+          if (auditFile) {
+            try { content = await fs.promises.readFile(auditFile, 'utf8'); } catch { content = ''; }
+          }
+          const body = Buffer.from(content, 'utf8');
+          response.writeHead(200, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="audit.log"',
+            'Content-Length': body.length,
+            'Cache-Control': 'no-store',
+          });
+          response.end(body);
+          return;
+        }
+        let entries = [];
+        if (auditFile && fs.existsSync(auditFile)) {
+          const lines = (await fs.promises.readFile(auditFile, 'utf8')).split('\n').filter(Boolean);
+          entries = lines.slice(-200).map((line) => {
+            try { return JSON.parse(line); } catch { return { at: null, action: 'línea inválida', actor: '', raw: line }; }
+          });
+        }
+        sendJson(response, 200, { entries });
         return;
       }
 
